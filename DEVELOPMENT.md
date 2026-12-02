@@ -162,6 +162,26 @@
 - **边界**：只处理新出现的标签，不劫持用户已手动切换过的旧标签；官方若改选择器会静默失效（不会报错）。开关：`localStorage["dshuiw.reviewUnified"] = "0"`。
 - **为什么不用官方 API**：store 是 deliverables 私有的，`openResource` 只接受 `{index}` 参数；DOM 按钮带 `data-review-tool` 稳定属性，是唯一不碰官方包的路径。
 
+## 右侧栏宽度记忆（模块 10，0.3.0 起）
+
+- **官方现状**：`@deepseek-ai/dsh-client-ui-layout` 的 root store 是 transient —— `init` 写死 `sidebar: SIDEBAR_DEFAULT(280)`、`rightbar: null`；右侧栏首次打开取 `max(RIGHTBAR_MIN(300), round(viewport * RIGHTBAR_DEFAULT_RATIO(0.45)))`，上限 `viewport * 0.7`。官方 README 原话：`Layout state resets on reload` / `Panel geometry is transient — reload restores the sidebar default and the right panel hidden`。`ctx.layout` 只暴露 `selectPanel / toggleSidebar / openRightbar / closeRightbar`，**没有** `setSidebar/setRightbar`。
+- **做法**：拖拽手柄是 `<div data-side="rightbar">`（`DragHandle`，pointer capture + rAF 节流）。对它派发 `pointerdown → pointermove → pointerup` 即可走官方路径，宽度由 store 的 `setRightbar` 正常 clamp。宽度从**帧根节点的 inline style** 回读：`grid-template-columns: "280px minmax(400px, 1fr) minmax(0px, Npx)"`，第三轨就是右栏宽度（关闭时 `minmax(0px, 0px)`）。帧根节点＝`[data-shell-bottom]` 的父节点。
+- **两个必须踩过的坑**：
+  1. `DragHandle` 的 `onPointerDown` 里 `e.currentTarget.setPointerCapture(e.pointerId)` 对**不存在的 pointerId 会抛 NotFoundError**，异常直接中断 handler（`capture.current` 没赋值 → 后面的 move/up 全丢弃）。必须临时给 `Element.prototype.setPointerCapture/releasePointerCapture` 包一层 try/catch，卸载时还原。
+  2. `onPointerMove` 用 `requestAnimationFrame` 调 `onDrag`，而 `endDrag`（pointerup）会 `cancelAnimationFrame` 掉未执行的帧 —— 合成事件里 `move` 与 `up` 必须隔至少一帧（现用 32ms + 48ms）。
+- **只在真拖时落盘**：`document` 捕获阶段看 `pointerdown` 是否命中 `[data-side="rightbar"]`（并排除合成 `pointerId=991001`），`pointerup` 后 120ms 再读宽度，避免把开合动画中间值写成偏好。
+- **触发时机（消除弹回，0.3.0 定稿）**：`MutationObserver` 盯帧节点 `style` 属性，**下一帧（rAF）就对齐**，不等开合动画。第一版是等 220ms，结果肉眼能看到「先开到 45% 默认宽度、再弹回记忆值」；提前到动画首帧后，store 的偏好几乎立刻变成记忆值，CSS 过渡从 0 直接长到记忆宽度，弹跳消失。
+- **为什么动画途中也能算对 dx**：拖拽基准是 `rightbarWidth` ref，而它 `= normal.rightbar`，即**目标宽度**（不是动画中的 DOM 实测宽度）。所以 `dx = cur - saved`（`cur` 取自 grid 第三轨）任何时刻都精确；千万别改成读 `[data-rightbar-col].clientWidth`——那是动画中间值，会把 store 写成 300 这种错数。
+- **补一次验证**：合成拖拽结束 420ms 后再比一次（`scheduleVerify`），只有仍超容差才再拖，正常情况下是空操作。
+- **边界**：下限被官方 clamp 到 300px，记 250 也会变成 300；全屏呈现下拖不了，等退出全屏后的下一次 style 变化才对齐。
+
+## 侧栏「更多」折叠记忆（模块 11，0.3.0 起）
+
+- **官方现状**：`@deepseek-ai/dsh-client-ui-sidebar` 的 `createPanelPins()` = `createSnapshotStore({unpinned: []})`，纯内存；官方 README：`Pin choices remain in memory in the region owner; plugin reload restores defaults` + `Legacy pin values in localStorage are neither read nor written`。`setPinned` 只通过 slot inject 交给官方 `SidebarRoot`，第三方拿不到。
+- **做法**：纯 DOM。侧栏一行是`容器 + 两个 button`：`[0] aria-label=面板名`、`[1] aria-label='取消固定'+面板名`。判定用**互为子串**而不是写死文案（换语言也不受影响）。点第 2 个按钮 = 收起该入口 → 记进 `localStorage["dshuiw.foldedPanels"]`；启动后 1.2s/3s/6s 各重放一次（幂等：已收起的行没有按钮）。
+- **恢复**：在「更多」菜单里点图钉把入口固定回来时，菜单项 `aria-label` 含面板名，命中就从记录里删掉，下次不再收起。
+- **边界**：侧栏收起成图标条时行里不渲染取消固定按钮（`wide && canUnpin`），那次启动不重放；官方改版若换了 aria 结构会静默失效。开关 `dshuiw.sidebarPins=0`，清记录 `dshuiw.foldedPanels`。
+
 ## 窗口记忆（模块 6，仅 host 半区）
 
 官方桌面客户端主窗口写死 1280×820 居中、主进程无窗口状态持久化（app.asar 里 `createWindow` 无 placement）；渲染层 `contextIsolation+sandbox`、`dshDesktop` 桥只给 `dsh-app://app` 主框架。故走**进程外**：host 半区 spawn 隐藏 PowerShell helper（`lib/window-helper.ps1`），Win32 互操作来自 `lib/window-helper.cs` 预编译的 `window-helper.dll`（装到 profile 的 `ui-tweaks/`）。
