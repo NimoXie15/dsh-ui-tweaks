@@ -72,8 +72,13 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - **关键结论**：手动排序的界面顺序来自客户端视图缓存 `sessionOrderByAccount`（`dsh.workspace.view.v5`），不是服务端 `workspace.sessionIds`；服务端 `insertSessionBefore()` 改完界面不动。
 - 写缓存：`ctx.inject(["uiWorkspace"])` → `uiWorkspace.view.setSessionOrder(key, order, initialOrders)`。`initialOrders` 必须传**当前已保存的 sessionOrderByAccount**（该 action 会整体 `Object.assign`，传服务端顺序会把其它工作区一起重置）。编辑采用最小改动：只挪父会话名下的分叉，其它不动；新分叉强制加入；用 `lastWritten` 比对判断缓存是否被用户拖过。
 - 「按更新时间」模式靠派生快照微调子 `updatedAt`（父 − 0.001×序号，链式递归、防环、父缺失跳过）。服务端 `insertSessionBefore` 仅作兜底。
-- 启动只统计、不批量重排（会覆盖用户手动顺序）。运行中置顶：每 1.2s 查 `running`，置顶并记 `runHome[id]={key,index}`，结束后按原下标插回；面板开关 `dshuiw.runningPin`。
+- 启动只统计、不批量重排（会覆盖用户手动顺序）。运行中置顶：每 1.2s 查 `running`，把运行中的会话挪到组内最前；**结束后留在原位，不回落**（`runHome` 机制已删）。面板开关 `dshuiw.runningPin`。
 - **不要用 DOM 搬行**：会破坏 React 节点假设（归档失效、菜单点不动）。
+
+### 插件详情页（模块 14）
+
+- **组件名/描述只能从页面上改**：官方 `packageText()` 与 `rowText()` 用同一份元信息（`readPluginMeta` 读包内 `locale/<语言>.json`），改成 locale 会连插件名一起改。所以本模块只对本插件页面的组件行做文本重写：`li[data-plugin-row]` 里的 `[class*="rowId"]`（标题）与 `span[class*="rowModule"]`（描述），`MutationObserver` 每 200ms 补一次（React 重渲染会把文字改回去）。
+- 「包含的组件」默认排在 README 之后（官方 `detailSections` 顺序写死）。该容器是 flex column，所以注入 `body:has([data-plugin-name="@nimoxie/dsh-ui-tweaks"]) [data-plugin-rows]{order:-1}`，并给元素补内联 `order:-1` 兜底；不搬 DOM。
 
 ### 一次全展开（模块 12）
 
