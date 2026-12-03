@@ -198,7 +198,7 @@
 - **⚠️ 编码坑（两个 helper 文件必须纯 ASCII）**：生成的 .ps1 必须带 **UTF-8 BOM**（`lib/index.js` 已加 `\ufeff`）。PS 5.1 对无 BOM 脚本按 ANSI/GBK 解析，中文注释的 UTF-8 字节流会错误配对、**吞掉换行把下一行代码并进注释**——症状是赋值静默不执行/here-string 错乱、无报错。
   - 新变种：`window-helper.ps1` 的中文注释导致 `$cmd = [uint32]0` 被并进注释——生产没事（index.js 写入带 BOM），但**仓库副本直接跑**读无 BOM 文件 → `[ref]$cmd` 报「无法将 [ref] 应用于不存在的变量」。故规则升级：**两个 helper 文件都保持纯 ASCII**（csc 对无 BOM 源码也按 ANSI 读），两文件头都写着 keep pure ASCII。
 - **语义补丁**：Windows 对**最大化窗口忽略 `SetWindowPos`**（位置归显示器所有），故「存的窗口化、当前最大化」时归位静默失效——catch-up 先 `SW_RESTORE`（`[DshWin]::Restore`，窗口本来可见、安全）再隐藏/移动，再按状态决定是否 `SW_MAXIMIZE`。启动路径不受影响。
-- 文件落点：`<desktop profile>/ui-tweaks/{window-helper.cs, window-helper.dll, window-helper.ps1, window-helper.lock, window-state.json, window-helper.log}`（日志超 96KB 截尾）；删 `window-state.json` = 重置记忆。
+- 文件落点：`<desktop profile>/ui-tweaks/{window-helper.cs, window-helper.dll, window-helper.ps1, window-helper.lock, window-state.json, window-helper.log}`（日志超 5MB 只留最近 20000 行，约 1.5MB）；删 `window-state.json` = 重置记忆。
 - **怎么测（0.1.6 起，已无测试钩子）**：`-TestPid` 旁路参数已删除，改走**真链路**——真实客户端当宿主、真实 dsh 运行时的 PID 当 `-DshPid`、只换临时状态文件，于是「沿父链走到最顶层同名进程」真被跑到；窗口收托盘也测得了，测完按 `SetWindowPlacement` 还原。副产品：**`Program`（C# 编排）早就不等价于 ps1**，0.1.6 整个删掉（−200 行），`window-helper.cs` 只剩 `DshWin` 互操作层。另：**把 msedge.exe 改名成 `DeepSeek Harness.exe` 当假宿主行不通**——SxS 清单写死程序名。
 
 ### 360 报「PowerShell 执行攻击命令」
@@ -274,6 +274,10 @@
   ④ 启动只做统计（`启动统计 · 记录=N · 新推断=M`），**不批量重排**——历史分叉的自动重排会覆盖用户手动顺序；`seedParentsFromTitles()` 按「父标题 (n)」补推断记录。
   DOM 搬行方案已废弃：真机上会破坏 React 的节点假设（归档后行不消失、右键菜单失效），代码已删除。
   `deriveForkOrder()` 5 项离线单测全过（单子/多子/链式/环/父缺失）。边界：子会话若不在父会话所属工作区（未分组/别的工作区），数据层无法排到父下；父置顶而子未置顶时两者分区不同。
+- [x] 0.3.1（2026-12-03）：模块 12「一次全展开」与模块 9 扩展「运行中会话置顶（仅手动排序）」：
+  - **模块 12**：官方「展开其余 N 个会话」每次点击固定 +5（`SESSION_WATERMARK_BASE`，收起才一次全收），在 document 捕获阶段拦 `click`（Shift）与 `dblclick`，对 `[data-row-key^="overflow:"]` 循环点官方按钮直到 `aria-expanded="true"`；只“替用户多点几下”，不搬 DOM、不改数据。
+  - **模块 13（模块 9 内）**：`pinRunning()` 每 1.2s 检查一次 `sessions.list` 的 `running` 标记，把运行中的会话挪到组内最前，记 `runHome[id]={key,index}`；结束后按原下标插回。写入统一走 `writeOrder()`，只改目标分组，`initialOrders` 传当前缓存，避免覆盖其它工作区（0.2.9 真机坑）。
+- [x] 0.3.0（2026-12-03）：右侧栏宽度记忆（模块 10）与侧栏「更多」折叠记忆（模块 11）见上文章节。
 - [x] 0.2.8（2026-11-25）：补位 diff 的锚点加**自适应退化** —— 3 行连续匹配失败时依次尝试「2 行且首行 ≥8 字符」「1 行且 ≥24 字符且全文件唯一」，片段被后续回合改动打散后仍能定位，仍不猜；近似卡片的 `header` 背景改用 `color-mix(currentColor 6%)`（原来是 `--dsw-static-neutral-50`，在暗色主题下是白色，真机表现为卡片头部发白）；官方 CSS 类名提取失败不再永久缓存（2 秒后重试），并在 `data-plugin-css` 标签找不到时按 `--changes-fill` 特征回退搜索样式表。
   - 同版修对话区滚动条的偶发拖不动：宿主 `pointer-events:none`（只有 track 收事件，隐层不再吃掉右缘点击）、document 捕获段补 pointerup/pointercancel 兜底（捕获丢失或宿主重建时收尾）、调宽条不可见时整块隐藏而不是摆到 `left:-14`、thumb 位置改按可滚动行程归一化（28px 下限不再导致拖到底差一截）、拖动态补刷新 `trRect`、`ResizeObserver` 在卸载时 `disconnect`。
 - [ ] `shell` 模式重启不留日志（`ui-tweaks-restart.log` 只有 `relaunch` 分支写），要硬证据就在 `performRestart` 退出前追加一行；「点按钮 → 宿主退出」目前只有 `crash-*-host.log` 作间接证据。

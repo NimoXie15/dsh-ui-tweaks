@@ -44,9 +44,10 @@ function Write-Log([string]$Message) {
     if (-not $LogPath) { return }
     try {
         $line = ('[{0}] {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $Message)
+        # 5MB cap, keep the newest 20000 lines (~1.5MB) when exceeded.
         $item = Get-Item -LiteralPath $LogPath -EA SilentlyContinue
-        if ($item -and $item.Length -gt 96KB) {
-            $tail = Get-Content -LiteralPath $LogPath -Tail 400 -EA SilentlyContinue
+        if ($item -and $item.Length -gt 5MB) {
+            $tail = Get-Content -LiteralPath $LogPath -Tail 20000 -EA SilentlyContinue
             Set-Content -LiteralPath $LogPath -Value $tail -EA SilentlyContinue
         }
         Add-Content -LiteralPath $LogPath -Value $line -EA SilentlyContinue
