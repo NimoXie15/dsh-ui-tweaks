@@ -1,7 +1,7 @@
 {
   "name": "@nimoxie/dsh-ui-tweaks",
-  "version": "0.3.2",
-  "description": "dsh Web UI 微调合集：回合尾「本回合改动」卡在会话释放后仍按官方样式显示（用会话日志重建数据喂给官方卡）、宽表格越界修复、对话区左侧自绘滚动条、动画修复、插件更新检查面板、桌面端窗口记忆（不含 dsh 本体）",
+  "version": "0.3.3",
+  "description": "DSH Web UI 修复与增强合集：回合尾改动卡持久化、宽表格收敛、对话区自绘滚动条、改动审查单栏、动画修复、侧栏分叉跟随与运行中置顶、一次全展开、栏宽与折叠记忆、插件更新检查、桌面端窗口记忆；全部改动都不修改 DSH 本体文件",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -11,10 +11,15 @@
     "./client": {
       "default": "./lib/client.js"
     },
+    "./features/running-pin": {
+      "default": "./features/running-pin/index.js"
+    },
+    "./features/running-pin/locale/*": "./features/running-pin/locale/*",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "features",
     "cordis.patch.yml",
     "README.md",
     "DEVELOPMENT.md",

@@ -77,7 +77,8 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 ### 插件详情页（模块 14）
 
-- **组件名/描述只能从页面上改**：官方 `packageText()` 与 `rowText()` 用同一份元信息（`readPluginMeta` 读包内 `locale/<语言>.json`），改成 locale 会连插件名一起改。所以本模块只对本插件页面的组件行做文本重写：`li[data-plugin-row]` 里的 `[class*="rowId"]`（标题）与 `span[class*="rowModule"]`（描述），`MutationObserver` 每 200ms 补一次（React 重渲染会把文字改回去）。
+- 官方组件行右侧的开关是**启用/停用整个插件**，不是功能开关，不要往那行加文案或改名字。
+- 组件开关是 loader 条目级的：每个功能要独立开关，就必须是独立条目（`cordis.patch.yml` 里一条 insert），客户端再按 `remote.pluginInventory.list()` 里该条目的 `enabled` 门控。示例：`features/running-pin`（空 Host 模块 + 自己的 locale），模块 13 每 5 秒同步一次条目状态。
 - 「包含的组件」默认排在 README 之后（官方 `detailSections` 顺序写死）。该容器是 flex column，所以注入 `body:has([data-plugin-name="@nimoxie/dsh-ui-tweaks"]) [data-plugin-rows]{order:-1}`，并给元素补内联 `order:-1` 兜底；不搬 DOM。
 
 ### 一次全展开（模块 12）
@@ -125,6 +126,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.2.5：逐段 hunk；0.2.6：标签统一 4 汉字；0.2.7：路径守卫、坐标上限、packument 缓存、合成 seq。
 - 0.2.8：锚点自适应退化、卡片头部背景、类名提取重试；0.2.9：分叉跟随（视图缓存写入；DOM 方案废弃）。
 - 0.3.0：右侧栏宽度 / 侧栏折叠记忆；0.3.1：一次全展开、运行中置顶；0.3.2：置顶开关、版本门禁收紧到 `<0.3.0`。
+- 0.3.3：`features/running-pin` 独立组件（空 Host 模块 + 自己的 locale，客户端按条目 enabled 门控）；主组件仍用包根 specifier（子路径会导致客户端 bundle 不加载）；整包描述同步更新。
 
 ## 待办
 

@@ -1,7 +1,10 @@
-# dsh-ui-tweaks bundle patch: one host row over the web profile.
-# The row name resolves from the profile's own node_modules where
-# `dsh plugin --profile web add <path>` installed this package.
-# Scoped 包名的 name 必须写全（同 @linxin666 系插件），loader 按它解析 node_modules。
+# dsh-ui-tweaks bundle patch：这里插的每条 row 都会在插件页「包含的组件」里
+# 显示为一个可独立启停的组件（组件名/描述来自各自 specifier 的 locale 目录）。
+# - ui-tweaks：主组件（改动用的大多数功能；同时是整包的宿主入口）
+# - ui-tweaks-running-pin：仅「运行中会话置顶」的开关；客户端按本条的 enabled 状态门控
+# Scoped 包名的 name 必须写全，loader 按它解析 node_modules。
 - insert:
     - id: ui-tweaks
       name: '@nimoxie/dsh-ui-tweaks'
+    - id: ui-tweaks-running-pin
+      name: '@nimoxie/dsh-ui-tweaks/features/running-pin'
