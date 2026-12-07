@@ -1,10 +1,12 @@
-# dsh-ui-tweaks bundle patch：这里插的每条 row 都会在插件页「包含的组件」里
-# 显示为一个可独立启停的组件（组件名/描述来自各自 specifier 的 locale 目录）。
-# - ui-tweaks：主组件（改动用的大多数功能；同时是整包的宿主入口）
-# - ui-tweaks-running-pin：仅「运行中会话置顶」的开关；客户端按本条的 enabled 状态门控
-# Scoped 包名的 name 必须写全，loader 按它解析 node_modules。
+# dsh-ui-tweaks bundle patch：只保留一条以包名命名的 row。
+#
+# 为什么不是多条组件行：dsh-client-modules 只把浏览器半区挂到「specifier 等于包名」
+# 的那条 row 上；兄弟条目被禁用时，浏览器里的 client bundle 不会卸载，对纯前端功能
+# 没有原生开关效果。功能开关因此改为插件配置（plugins.bundle.config 槽），见
+# lib/client.js 模块 15。
+#
+# features/running-pin 作为 legacy 模块保留导出：老 profile 里可能还留着一份
+# `- id: ui-tweaks-running-pin` 的 override，保留模块可避免它解析失败。
 - insert:
     - id: ui-tweaks
       name: '@nimoxie/dsh-ui-tweaks'
-    - id: ui-tweaks-running-pin
-      name: '@nimoxie/dsh-ui-tweaks/features/running-pin'

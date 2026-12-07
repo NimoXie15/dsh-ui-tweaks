@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Pin running sessions",
-    "description": "In manual order, the running session moves to the top of its workspace and stays there after it finishes"
+    "title": "Session ordering enhancements",
+    "description": "Manual order by default in every workspace: forks stay under their parent and running sessions move to the top; turning it off restores the official default ordering"
   }
 }

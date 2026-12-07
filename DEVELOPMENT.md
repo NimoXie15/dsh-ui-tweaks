@@ -75,11 +75,16 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 启动只统计、不批量重排（会覆盖用户手动顺序）。运行中置顶：每 1.2s 查 `running`，把运行中的会话挪到组内最前；**结束后留在原位，不回落**（`runHome` 机制已删）。面板开关 `dshuiw.runningPin`。
 - **不要用 DOM 搬行**：会破坏 React 节点假设（归档失效、菜单点不动）。
 
-### 插件详情页（模块 14）
+### 插件详情页（模块 14 / 15）
 
-- 官方组件行右侧的开关是**启用/停用整个插件**，不是功能开关，不要往那行加文案或改名字。
-- 组件开关是 loader 条目级的：每个功能要独立开关，就必须是独立条目（`cordis.patch.yml` 里一条 insert），客户端再按 `remote.pluginInventory.list()` 里该条目的 `enabled` 门控。示例：`features/running-pin`（空 Host 模块 + 自己的 locale），模块 13 每 5 秒同步一次条目状态。
-- 「包含的组件」默认排在 README 之后（官方 `detailSections` 顺序写死）。该容器是 flex column，所以注入 `body:has([data-plugin-name="@nimoxie/dsh-ui-tweaks"]) [data-plugin-rows]{order:-1}`，并给元素补内联 `order:-1` 兜底；不搬 DOM。
+- 官方组件行右侧的开关是**启用/停用该 loader 条目**。组件行只适合“宿主侧可插拔模块”：浏览器半区只挂在**包名那条 row** 上，兄弟条目被禁用时 client bundle 不会卸载，对纯前端功能没有原生开关效果。
+- **不要用 `remote.pluginInventory` 读开关**：浏览器端 `ctx.inject` 的回调在依赖就绪后不补发，`pickService` 拿不到服务。
+- 功能开关改为**插件配置**：host 提供 `GET/POST /api/ui-tweaks/prefs`，存 `profiles/<profile>/ui-tweaks/prefs.json`；客户端每 2.5 秒读一次。默认值：`{order:{enabled:true,forkFollow:true,pinRunning:true}, ui:{configOnTop:true}}`。
+- 配置区 UI 由本插件注册到官方 `plugins.bundle.config` 槽（`key` 必须是包名，插件页才认为 `configured`），用 React 渲染三个开关；改动立即本地生效并 POST 回 host。
+- 其它功能开关：`prefs.features`（9 个布尔）由配置面板写入；启动时客户端从 `localStorage["dshuiw.features"]` 同步镜像读取并决定是否 `guard()` 安装对应模块——这些是注入式补丁，运行中卸载会破坏 React，所以改动后需重启生效。
+- 排序增强三项：`order.enabled` =「手动排序 + 当前会话置顶」（关 = 不再写顺序，且只在本次运行曾开启过时回切一次官方 `updated`，切前备份到 `dshuiw.orderBackup`）；`order.forkFollow` 分叉跟随（独立，关掉手动排序后走 `updatedAt` 派生）；`ui.configOnTop` 配置区置顶。`order.pinRunning` 与 `order.enabled` 由同一开关同写。
+- 「包含的组件」和「配置区」默认都排在 README 之后。两者都是 `detailSections` 的 flex 子项，用 `order` 提上去：组件区 `order:-1`，配置区 `order:-2`（由 `ui.configOnTop` 控制是否加这条规则）；不搬 DOM。
+- 工作区行没有官方 action 槽（`Slots.listSubTree` 里只有 `sidebar.session.*`，没有 workspace 级）。顺序重置按钮因此是**往 `[data-row-key^="workspace:"]` 的 `rowActions` 里插一个叶子 `<span>`**：不动任何 React 管理的节点，`MutationObserver` 在重渲染后补回；点击 `stopPropagation` 避免折叠工作区。
 
 ### 一次全展开（模块 12）
 
@@ -127,6 +132,8 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.2.8：锚点自适应退化、卡片头部背景、类名提取重试；0.2.9：分叉跟随（视图缓存写入；DOM 方案废弃）。
 - 0.3.0：右侧栏宽度 / 侧栏折叠记忆；0.3.1：一次全展开、运行中置顶；0.3.2：置顶开关、版本门禁收紧到 `<0.3.0`。
 - 0.3.3：`features/running-pin` 独立组件（空 Host 模块 + 自己的 locale，客户端按条目 enabled 门控）；主组件仍用包根 specifier（子路径会导致客户端 bundle 不加载）；整包描述同步更新。
+- 0.3.4：排序增强改为插件配置（`plugins.bundle.config` 槽 + `profiles/<profile>/ui-tweaks/prefs.json`），三个开关：手动排序 + 当前会话置顶 / 分叉跟随 / 配置区置顶；服务改用 `ctx.get` 惰性解析；关闭前备份手动顺序；客户端诊断落盘 `profiles/<profile>/ui-tweaks/client-log.jsonl`。
+- 置顶时必须**先把 `workspace.sessionIds` 里缺失的成员补进顺序**再判 running：`sessionOrderByAccount` 是旧快照，新建会话不在其中，直接扫会永远 `running: 0`（这是“置顶时灵时不灵”的真凶）。host 启动时会清掉 profile patch 里遗留的 `ui-tweaks-running-pin` override。
 
 ## 待办
 
