@@ -16,6 +16,24 @@ DSH（DeepSeek Harness）Web UI 的界面修复与增强合集，装上即生效
 - **窗口位置与侧边栏宽度记忆** — 桌面端记住窗口大小 / 位置 / 最大化；右侧栏拖过的宽度下次打开还原
 - **插件页整理** — 配置区置顶、隐藏与包名相同的组件行（两项各有开关）
 - **插件列表按字典序** — 插件管理页的已安装列表按包名 A→Z 排列
+- **路径选择器** — 应用内选文件 / 选目录（按扩展名过滤、记住上次目录），同时作为公共接口提供给其它插件
+
+## 对外接口（给其它插件用）
+
+浏览器半区暴露一个函数，同一个页面里的插件都能调：
+
+```js
+// 返回绝对路径；取消为 null
+const picked = await window.__DSHUIW_PICK__({
+  mode: 'file',              // 'file' 选文件 | 'dir' 选目录
+  accepts: ['.ora', '.txt'], // 可选：只列这些扩展名
+  start: 'C:\\oracle\\tnsnames.ora', // 可选：起始路径；为空时回到上次目录
+  title: '选择 tnsnames.ora', // 可选：弹窗标题
+})
+```
+
+宿主路由 `GET /api/ui-tweaks/list-dir?path=&files=0|1&ext=.ora,.txt`（只回环、只读）返回
+`{ ok, path, parent, dirs, files, filesTotal }`。选择器用原生 DOM，不依赖 React，也不共享组件实例。
 
 ## 配置
 
