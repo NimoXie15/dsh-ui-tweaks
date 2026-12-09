@@ -6,7 +6,8 @@
 
 - `lib/index.js`：host 半区，回环路由统一前缀 `/api/ui-tweaks/`：`local-plugins`（本地来源 + DSH 版本）、`normalize-excludes`（豁免表归并）、`precheck-exempt` / `force-exempt`、`schedule-exempt-cleanup`、`open-path`、`open-apps`、`read-text`、`preflight-source`、`restart`、`list-dir`（客户端路径选择器的列目录，只读）。
 - `lib/client.js`：浏览器半区，`module.exports = { name, apply, inject }`，`apply(ctx)` 由客户端 cordis 调用。
-  客户端模块 16（`installPathPicker`）把选择器挂到 `window.__DSHUIW_PICK__`，供其它插件调用；纯 DOM、无 React 依赖，与 `/api/ui-tweaks/list-dir` 配套。文件行单击只选中（`.dshuiw-row.sel`），双击或点右下角「选择这个文件」才返回；目录单击进入，目录模式按钮为「选择这个目录」。开关为 `features.pathPicker`（默认开，改动后需重启）；关掉后不安装该模块，`window.__DSHUIW_PICK__` 不存在。
+  客户端模块 16（`installPathPicker`）把选择器挂到 `window.__DSHUIW_PICK__`，供其它插件调用；纯 DOM、无 React 依赖，与 `/api/ui-tweaks/list-dir` 配套。
+上次位置存 `dshuiw-lastdir`（选文件 / 选目录共用；读不到时回退到旧的 `dshuiw-lastdir-<mode>` 键）。文件行单击只选中（`.dshuiw-row.sel`），双击或点右下角「选择这个文件」才返回；目录单击进入，目录模式按钮为「选择这个目录」。开关为 `features.pathPicker`（默认开，改动后需重启）；关掉后不安装该模块，`window.__DSHUIW_PICK__` 不存在。
 - `cordis.patch.yml`：`insert: [{id: ui-tweaks, name: '@nimoxie/dsh-ui-tweaks'}]`；profile 必须声明 `dsh.bundle.patch`，`insert.name` 必须写全 scope。
 - `package.json`：`exports["./client"]` 指 client bundle；`dsh.client.platform: "web"`；`inject` 只需 `@deepseek-ai/dsh-api-remotes`。标识要同步四处：package.json、cordis.patch.yml、两个 profile 的依赖键 + `dsh.profile.bundles`、桌面 profile 的 lockfile 与软链。
 
@@ -139,6 +140,8 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.3.5：配置区置顶与「隐藏自身组件行」扩展到所有插件页；插件管理页列表可按字典序（`ui.pluginListSort`）；README 精简。
 - 0.3.6：窗口记忆与右侧栏宽度记忆合并为一个开关「窗口位置与侧边栏宽度记忆」（`features.layoutMemory`，host 与客户端共用；关掉后 host 不再拉起窗口 helper）；「插件页整理」拆成 `ui.configOnTop` 与 `ui.hideSelfRow` 两个开关；README 同步。
 - 0.3.7：修复「最大化退出、重启后变窗口」：宿主恢复后 DSH 可能又套用自己的 placement，窗口 helper 现在在恢复后 20 秒内持续核对并重新套用保存的状态（期间不落盘，避免把过渡态写成新状态）；REAME 无变化。
+- 0.4.0：应用内路径选择器（`window.__DSHUIW_PICK__` + host `GET /list-dir`，文件/目录两种模式、按扩展名过滤）；开关 `features.pathPicker`（默认开，改动后需重启）；文件单击选中，双击或右下角「选择这个文件」确认；宿主对非 JSON 响应给出可操作提示。
+- 0.4.1：路径选择器选文件与选目录共用「上次位置」。
 - 置顶时必须**先把 `workspace.sessionIds` 里缺失的成员补进顺序**再判 running：`sessionOrderByAccount` 是旧快照，新建会话不在其中，直接扫会永远 `running: 0`（这是“置顶时灵时不灵”的真凶）。host 启动时会清掉 profile patch 里遗留的 `ui-tweaks-running-pin` override。
 
 ## 待办
