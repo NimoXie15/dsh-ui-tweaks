@@ -92,7 +92,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 官方「展开其余 N 个」每次固定 +5（`SESSION_WATERMARK_BASE`），收起才一次全收。捕获阶段拦 `click`（Shift）/`dblclick`，对 `[data-row-key^="overflow:"]` 循环点官方按钮直到 `aria-expanded="true"`（上限 80 次）；只替用户多点几下，不碰 DOM/数据。
 
-### 右侧栏宽度记忆（模块 10）
+### 窗口位置与侧边栏宽度记忆（模块 6 + 10）
 
 布局 store 是 transient（`sidebar:280`、`rightbar:null`，首次按视口 45%，300~70% clamp），`ctx.layout` 没有写接口。做法：对 `<div data-side="rightbar">` 派发合成 `pointerdown/move/up` 走官方路径；宽度从帧根节点 inline style 的第三轨回读。两个坑：`setPointerCapture` 对不存在的 pointerId 会抛（需临时 try/catch 包装）；move 与 up 必须隔至少一帧（32ms + 48ms）。只在真拖时记录，`MutationObserver` 盯 style 下一帧对齐以消除弹回。
 
@@ -100,7 +100,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 官方 `createPanelPins()` 纯内存。做法：侧栏一行两个 button（面板名 / 「取消固定」+面板名），用**互为子串**判定（不写死语言）；点第二个即收起并记 `dshuiw.foldedPanels`，启动后 1.2s/3s/6s 重放（幂等）；在「更多」菜单点图钉固定回来时删记录。侧栏收起成图标条时行里没有按钮，那次启动不重放。
 
-### 窗口记忆（模块 6，仅 host 半区）
+### 窗口记忆（模块 6，仅 host 半区；与栏宽共用 features.layoutMemory 开关）
 
 - 官方主窗口无持久化，渲染层隔离 → 进程外方案：host spawn 隐藏 PowerShell（`lib/window-helper.ps1`），Win32 互操作来自预编译 `window-helper.dll`（PowerShell 内 `Assembly.Load(byte[])` 字节流加载，避免云盘 `0x80131515`）。
 - 找宿主：进程链四层全叫 `DeepSeek Harness.exe`，必须**沿父链走到最后一个同名进程**（ntdll + .NET，不用 WMI）。
@@ -136,6 +136,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.3.3：`features/running-pin` 独立组件（空 Host 模块 + 自己的 locale，客户端按条目 enabled 门控）；主组件仍用包根 specifier（子路径会导致客户端 bundle 不加载）；整包描述同步更新。
 - 0.3.4：排序增强改为插件配置（`plugins.bundle.config` 槽 + `profiles/<profile>/ui-tweaks/prefs.json`），三个开关：手动排序 + 当前会话置顶 / 分叉跟随 / 配置区置顶；服务改用 `ctx.get` 惰性解析；关闭前备份手动顺序；客户端诊断落盘 `profiles/<profile>/ui-tweaks/client-log.jsonl`。
 - 0.3.5：配置区置顶与「隐藏自身组件行」扩展到所有插件页；插件管理页列表可按字典序（`ui.pluginListSort`）；README 精简。
+- 0.3.6：窗口记忆与右侧栏宽度记忆合并为一个开关「窗口位置与侧边栏宽度记忆」（`features.layoutMemory`，host 与客户端共用；关掉后 host 不再拉起窗口 helper）；「插件页整理」拆成 `ui.configOnTop` 与 `ui.hideSelfRow` 两个开关；README 同步。
 - 置顶时必须**先把 `workspace.sessionIds` 里缺失的成员补进顺序**再判 running：`sessionOrderByAccount` 是旧快照，新建会话不在其中，直接扫会永远 `running: 0`（这是“置顶时灵时不灵”的真凶）。host 启动时会清掉 profile patch 里遗留的 `ui-tweaks-running-pin` override。
 
 ## 待办
