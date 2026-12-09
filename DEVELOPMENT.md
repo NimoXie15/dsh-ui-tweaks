@@ -6,7 +6,7 @@
 
 - `lib/index.js`：host 半区，回环路由统一前缀 `/api/ui-tweaks/`：`local-plugins`（本地来源 + DSH 版本）、`normalize-excludes`（豁免表归并）、`precheck-exempt` / `force-exempt`、`schedule-exempt-cleanup`、`open-path`、`open-apps`、`read-text`、`preflight-source`、`restart`、`list-dir`（客户端路径选择器的列目录，只读）。
 - `lib/client.js`：浏览器半区，`module.exports = { name, apply, inject }`，`apply(ctx)` 由客户端 cordis 调用。
-  客户端模块 16（`installPathPicker`）把选择器挂到 `window.__DSHUIW_PICK__`，供其它插件调用；纯 DOM、无 React 依赖，与 `/api/ui-tweaks/list-dir` 配套。开关为 `features.pathPicker`（默认开，改动后需重启）；关掉后不安装该模块，`window.__DSHUIW_PICK__` 不存在。
+  客户端模块 16（`installPathPicker`）把选择器挂到 `window.__DSHUIW_PICK__`，供其它插件调用；纯 DOM、无 React 依赖，与 `/api/ui-tweaks/list-dir` 配套。文件行单击只选中（`.dshuiw-row.sel`），双击才返回；目录单击进入，目录模式另有「选择这个目录」按钮。开关为 `features.pathPicker`（默认开，改动后需重启）；关掉后不安装该模块，`window.__DSHUIW_PICK__` 不存在。
 - `cordis.patch.yml`：`insert: [{id: ui-tweaks, name: '@nimoxie/dsh-ui-tweaks'}]`；profile 必须声明 `dsh.bundle.patch`，`insert.name` 必须写全 scope。
 - `package.json`：`exports["./client"]` 指 client bundle；`dsh.client.platform: "web"`；`inject` 只需 `@deepseek-ai/dsh-api-remotes`。标识要同步四处：package.json、cordis.patch.yml、两个 profile 的依赖键 + `dsh.profile.bundles`、桌面 profile 的 lockfile 与软链。
 
