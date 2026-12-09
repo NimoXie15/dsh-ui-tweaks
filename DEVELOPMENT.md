@@ -137,6 +137,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.3.4：排序增强改为插件配置（`plugins.bundle.config` 槽 + `profiles/<profile>/ui-tweaks/prefs.json`），三个开关：手动排序 + 当前会话置顶 / 分叉跟随 / 配置区置顶；服务改用 `ctx.get` 惰性解析；关闭前备份手动顺序；客户端诊断落盘 `profiles/<profile>/ui-tweaks/client-log.jsonl`。
 - 0.3.5：配置区置顶与「隐藏自身组件行」扩展到所有插件页；插件管理页列表可按字典序（`ui.pluginListSort`）；README 精简。
 - 0.3.6：窗口记忆与右侧栏宽度记忆合并为一个开关「窗口位置与侧边栏宽度记忆」（`features.layoutMemory`，host 与客户端共用；关掉后 host 不再拉起窗口 helper）；「插件页整理」拆成 `ui.configOnTop` 与 `ui.hideSelfRow` 两个开关；README 同步。
+- 0.3.7：修复「最大化退出、重启后变窗口」：宿主恢复后 DSH 可能又套用自己的 placement，窗口 helper 现在在恢复后 20 秒内持续核对并重新套用保存的状态（期间不落盘，避免把过渡态写成新状态）；REAME 无变化。
 - 置顶时必须**先把 `workspace.sessionIds` 里缺失的成员补进顺序**再判 running：`sessionOrderByAccount` 是旧快照，新建会话不在其中，直接扫会永远 `running: 0`（这是“置顶时灵时不灵”的真凶）。host 启动时会清掉 profile patch 里遗留的 `ui-tweaks-running-pin` override。
 
 ## 待办

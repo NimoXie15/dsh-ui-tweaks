@@ -159,6 +159,7 @@ Write-Log ('helper start PID=' + $PID + ' mode=desktop dshPid=' + $DshPid + ' ho
 
 $bootGraceEnd = (Get-Date).AddSeconds(15) # catch-up restore allowed while boot is still settling
 $restoredFor = [IntPtr]::Zero
+$watchUntil = (Get-Date).AddSeconds(-1)   # post-restore watchdog window (set on first restore)
 $lastSig = ''
 $saveCount = 0
 
@@ -234,6 +235,33 @@ while ($true) {
                 Write-Log 'no usable state file yet (first run)'
             }
             $restoredFor = $win.Hwnd
+            $watchUntil = (Get-Date).AddSeconds(20)
+        }
+
+        # Post-restore watchdog: DSH may apply its own placement right after we
+        # restore (seen as “maximized on last exit, windowed after restart”).
+        # Re-assert the saved state for a few seconds and do not persist the
+        # transient placement in the meantime.
+        if ((Get-Date) -lt $watchUntil) {
+            $want = Read-State
+            if ($want) {
+                $wCmd = [uint32]0
+                $wRect = New-Object 'DshWin+RECT'
+                if ([DshWin]::Placement($win.Hwnd, [ref]$wCmd, [ref]$wRect)) {
+                    $wMax = [DshWin]::MaximizedState($win.Hwnd)
+                    if ($want.maximized -and -not $wMax) {
+                        [void][DshWin]::Maximize($win.Hwnd)
+                        Write-Log 'watchdog: re-maximize (saved state is maximized)'
+                    } elseif ((-not $want.maximized) -and $wMax) {
+                        [void][DshWin]::Restore($win.Hwnd)
+                        Start-Sleep -Milliseconds 60
+                        [void][DshWin]::MoveTo($win.Hwnd, [int]$want.x, [int]$want.y, [int]$want.w, [int]$want.h)
+                        Write-Log 'watchdog: restored windowed bounds'
+                    }
+                }
+            }
+            Start-Sleep -Milliseconds 700
+            continue
         }
 
         $showCmd = [uint32]0
