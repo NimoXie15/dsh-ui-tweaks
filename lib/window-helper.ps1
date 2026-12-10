@@ -79,7 +79,7 @@ function Stop-OtherHelpers {
                 if ($oldProc -and $oldProc.ProcessName -eq 'powershell') {
                     Write-Log ('takeover: killing stale helper PID=' + $old)
                     try { Stop-Process -Id $oldProc.Id -Force -EA SilentlyContinue } catch { }
-                    Start-Sleep -Milliseconds 400
+                    Start-Sleep -Milliseconds 120
                 }
             }
         }
