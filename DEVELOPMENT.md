@@ -145,6 +145,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.4.3：拖动调宽条发涩 —— 把我们自己的周期性开销压下去：动画修复的全表 CSSOM 遍历由 2s 降到「1.5s 只比数量 + 30s 全表」，更新按钮的挂载 observer 合并到 300ms，详情页整理在非插件页直接跳过，对话区滚动条不再在 pointermove 里跑全文档选择器与强制布局（rAF 合并 + 缓存节点 + 常量宽度）。
 - 0.4.4：动画修复不再周期性遍历样式表（启动洗一次 + `head` 的 childList/characterData 增量只洗被改动的那张，60s 只比数量兜底）；窗口 helper 改到 `apply()` 最前面拉起、接管旧 helper 的等待 400→120ms；把 `setPointerCapture`/`releasePointerCapture` 的全局包装收窄为「仅合成拖拽期间」，不再影响页面上其它真实拖拽；对话区滚动条增加自检 `__dshuiw.scrollbarPerf()`。
 - 0.4.5：模块 17 `width-handle-hover`（`features.handleHover`）——官方只在按住时才更新 `--dsh-width-handle-pointer-y`，悬停时指示线停在上次位置；本模块在 `pointerenter` 缓存 rect、`pointermove` 只做一次减法 + `setProperty`（不读布局），让 hover 阶段也跟随。
+- 0.4.6：修复 0.4.4 引入的回归 —— `withCaptureTolerance` 被误放进 `installLayoutMemory` 内部，模块级的 `fireSyntheticPointer` 调用它时抛 ReferenceError 被吞掉，合成拖拽全部静默失败（右侧栏宽度记忆失效）。现已挪回模块级，并在合成 pointerdown 失败时往 layoutLog 记一条 `synthetic-pointer-failed`。
 - 置顶时必须**先把 `workspace.sessionIds` 里缺失的成员补进顺序**再判 running：`sessionOrderByAccount` 是旧快照，新建会话不在其中，直接扫会永远 `running: 0`（这是“置顶时灵时不灵”的真凶）。host 启动时会清掉 profile patch 里遗留的 `ui-tweaks-running-pin` override。
 
 ## 待办
