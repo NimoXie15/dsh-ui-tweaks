@@ -1,4 +1,4 @@
-# ui-tweaks.window-helper.ps1
+﻿# ui-tweaks.window-helper.ps1
 # Host-side helper for the dsh-ui-tweaks "remember window size/position" feature.
 #
 # Spawned by lib/index.js inside the dsh runtime of the official DeepSeek
@@ -71,19 +71,24 @@ try {
 # Lock file holds the current helper PID; the next helper validates and kills it.
 $LockPath = Join-Path $ScriptDir 'window-helper.lock'
 function Stop-OtherHelpers {
+    # 注意：profile 常落在云同步盘上，Get-Content/Set-Content 会走 PowerShell 文件系统
+    # provider，实测启动阶段能卡好几秒。这里一律用 .NET 的 IO API，且不等待旧进程退出。
     try {
-        if (Test-Path -LiteralPath $LockPath) {
-            $old = Get-Content -LiteralPath $LockPath -EA SilentlyContinue | Select-Object -First 1
-            if ($old -match '^\d+$') {
-                $oldProc = Get-Process -Id ([int]$old) -EA SilentlyContinue
+        $old = $null
+        try {
+            if ([IO.File]::Exists($LockPath)) { $old = ([IO.File]::ReadAllText($LockPath)).Trim() }
+        } catch { $old = $null }
+        if ($old -match '^\d+$') {
+            $oldId = [int]$old
+            if ($oldId -ne $PID) {
+                $oldProc = Get-Process -Id $oldId -EA SilentlyContinue
                 if ($oldProc -and $oldProc.ProcessName -eq 'powershell') {
-                    Write-Log ('takeover: killing stale helper PID=' + $old)
-                    try { Stop-Process -Id $oldProc.Id -Force -EA SilentlyContinue } catch { }
-                    Start-Sleep -Milliseconds 120
+                    Write-Log ('takeover: killing stale helper PID=' + $oldId)
+                    try { Stop-Process -Id $oldId -Force -EA SilentlyContinue } catch { }
                 }
             }
         }
-        Set-Content -LiteralPath $LockPath -Value $PID -Encoding ASCII
+        [IO.File]::WriteAllText($LockPath, [string]$PID)
     } catch { }
 }
 
@@ -154,7 +159,9 @@ if ($DshPid -le 0) { Write-Log 'exit: no DshPid'; exit 1 }
 $rootPid = $DshPid
 $hostPid = Find-HostPid $DshPid
 if (-not $hostPid) { Write-Log 'exit: host (DeepSeek Harness.exe) not found'; exit 0 }
-Stop-OtherHelpers
+# 单实例认领（读/写 lock、必要时 kill 旧 helper）在云同步盘上实测能卡 5s。
+# 它不参与还原，放到第一次还原之后再补做，别占着窗口刚出现的这段时间。
+$lockClaimed = $false
 Write-Log ('helper start PID=' + $PID + ' mode=desktop dshPid=' + $DshPid + ' hostPid=' + $hostPid)
 
 $bootGraceEnd = (Get-Date).AddSeconds(15) # catch-up restore allowed while boot is still settling
@@ -209,7 +216,13 @@ while ($true) {
                     $differs = ([Math]::Abs($curRect.Left - $state.x) -gt 5) -or ([Math]::Abs($curRect.Top - $state.y) -gt 5) -or
                         ([Math]::Abs(($curRect.Right - $curRect.Left) - $state.w) -gt 5) -or ([Math]::Abs(($curRect.Bottom - $curRect.Top) - $state.h) -gt 5)
                     $maxDiffers = ($state.maximized -and $curCmd -ne 3)
-                    if ($differs -or $maxDiffers) {
+                    if ($maxDiffers -and -not $differs) {
+                        # 位置已经对了，只差最大化：直接 Maximize 一次就走。
+                        # Hide -> MoveTo -> Maximize -> Show 四连会在这时同步打到还在启动的
+                        # DSH 消息循环上，实测能卡好几秒（窗口已经可见，用户就是在等这段）。
+                        [void][DshWin]::Maximize($win.Hwnd)
+                        Write-Log ('restore applied (maximize only): maximized=' + $state.maximized)
+                    } elseif ($differs -or $maxDiffers) {
                         # Hide -> move -> show. Moving an already-visible window makes
                         # the user watch it appear at the default spot and then jump -
                         # the main reason it felt like nothing changed. Moving while
@@ -236,6 +249,10 @@ while ($true) {
             }
             $restoredFor = $win.Hwnd
             $watchUntil = (Get-Date).AddSeconds(20)
+            if (-not $lockClaimed) {
+                $lockClaimed = $true
+                try { Stop-OtherHelpers } catch { }
+            }
         }
 
         # Post-restore watchdog: DSH may apply its own placement right after we
