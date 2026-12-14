@@ -19,6 +19,7 @@ DSH（DeepSeek Harness）Web UI 的界面修复与增强合集，装上即生效
 - **调宽条悬停跟随** — 鼠标移到对话区调宽条上，指示线就跟着指针走
 - **Ctrl+Shift+F 全局搜索** — 给 `@ryuu-64/dsh-find-all` 挂上默认键位（需先装它）
 - **路径选择器** — 应用内选文件 / 选目录（按扩展名过滤；选文件与选目录共用同一个「上次位置」；文件单击选中、双击或点右下角确认），同时作为公共接口提供给其它插件
+- **PTC 模式（OPS）预设** — 首次启动把预设 `ops-ptc` **写进 profile**：官方 `ptc` 工具面 + 一段工具无关的批量调用指导（run_code 内并行、依赖串行、按需输出摘要）。它在预设界面里是普通预设——你自己改了它，本插件就不再自动更新；删掉它也不会被写回；卸载本插件同样不影响它。定义另存一份到 `ui-tweaks/presets/` 便于恢复
 
 ## 对外接口（给其它插件用）
 
@@ -60,6 +61,28 @@ const picked = await window.__DSHUIW_PICK__({
 | 插件 | 用途 | 与本插件的关系 |
 | --- | --- | --- |
 | `@ryuu-64/dsh-find-all` | 会话内 Ctrl+F 查找；跨会话全文搜索，结果在右侧栏，点击跳回原消息 | 「Ctrl+Shift+F 全局搜索」开关**依赖它**：它自身没有默认键位，本插件为它注册 Ctrl+Shift+F |
+
+## 常用插件（可选）
+
+装不装都不影响本插件。同一份清单也维护在 [dsh-web-shell](https://gitee.com/nimoxie15/dsh-web-shell) 的 README 里，两边保持一致。
+
+| 插件 | 用途 |
+| --- | --- |
+| `@changfenhuang/dsh-genui` | 生成式消息回复 |
+| `@linxin666/dsh-session-archive` | 会话归档与批量清理 |
+| `@liustack/modsearch` | 联网搜索 |
+| `@michengai/dsh-skills-manager` | 技能加载与管理 |
+| `@nimoxie/dsh-db-console` | 侧边栏数据库控制台（Oracle / PostgreSQL / MySQL / 达梦） |
+| `@nimoxie/dsh-model-organizer` | 模型显示管理 |
+| `cc-safety-net` | 危险命令与密钥防护 |
+| `dsh-context` | 上下文管理 |
+| `dsh-cost-meter` | 会话费用统计 |
+| `dsh-ego-browser` | 模拟浏览器点击 |
+| `dsh-whale-widget` | 右下角小鲸鱼挂件 |
+
+`@ryuu-64/dsh-find-all` 见上表「搭配的插件」（与本插件的 Ctrl+Shift+F 绑定）。
+
+> DSH 0.3.x 上 `@changfenhuang/dsh-genui` 与 `@ryuu-64/dsh-find-all` 的依赖声明还没跟上，会被版本门禁拦下；要用需申请版本豁免（插件页的「版本豁免」，或 `dsh plugin … allow-version`）。
 
 ## 安装
 
