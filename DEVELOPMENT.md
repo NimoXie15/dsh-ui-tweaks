@@ -63,6 +63,7 @@
 - **registry / host 请求必须有超时**（`/latest` 12s、来源名单 8s）：串行比对里一个挂起请求会让全部行停在「正在比对」。
 - 豁免表写 YAML 必须经 `yamlScalar()`（scoped 包名裸写会让整个 `pnpm-workspace.yaml` 解析失败）；强制写的豁免要**到期才删**（`schedule-exempt-cleanup`），提前删会让后续所有 pnpm 操作被整体拒绝。
 - **版本门禁**：取法与官方判定同序 —— `dsh.engines.dsh` → 顶层 `engines.dsh`（有任何一个就只看它）→ 否则 `peerDependencies` 里**所有** `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 都要满足。`meetsDsh()` 支持 `||` 分支（任一分支的 AND 子句全满足即通过），无法解析返回 `null`（不拦）；文案由 `dshRequirementText()` 生成。目标版本判为不满足 → 行状态 `dsh`，`enqueue` 直接拒绝、**连卸载都不做**（0.3.0 上 find-all 曾因旧门禁读不到这类 peer 被卸了却装不回来）。
+- **更新结果要认 `application`**（0.3.x）：安装结果的 `application` 是 `applied`（热重载已生效，多数情况）或 `restart-required`（要重启，带 `restartReason`：no-hmr / package-moved / host-module / unmanaged-plugin / module-comparison）。`applied` 的行落 `current`、不进待重启名单、横幅说「已生效」不催重启；`restart-required` 的行落新状态 `restart`（标签「重启生效」+ why 里写原因）、记进 `updatedRestartReasons`，只有它们才让横幅/重启弹窗说「需重启后生效」。认不出的 `application` 仍走原来的 `unknown` 路径（不猜、不催重启）。不要把两者混成一句「重启后生效」——那会让用户在热重载已经生效的情况下白重启一次。
 - 「Auto review」提醒条只读检测（含 `auto` 预设的驻留会话），不写设置、不拦操作。
 
 ### 动画修复（模块 4）
@@ -174,6 +175,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 - 0.5.0：新增预设「PTC 模式（OPS）」（`id: ops-ptc`，`features.opsPtcPreset` 默认开）——首次启动用 `configEditor.insert()` 把声明**写进 profile patch**，因此卸载本插件后仍然存在，用户在预设界面可自行删除且不会被写回；定义快照取自本机 0.3.0 内置 ptc 预设 + 一段工具无关的批量调用指导，另存 `profiles/<profile>/ui-tweaks/presets/`。起因：0.3.0 的版本门禁把 dsh-ops 挡下后，本机 62 个会话里有 30 个绑在 `ops-ptc` 上却组不出 agent；dsh-ops 自身也不再兼容，其配置行（`dsh-ops/shell`、`dsh-ops/file`）已从 profile patch 清掉，插件随后卸载。
 - 0.5.1：修 0.5.0 更新流程的两处 bug —— ① 版本门禁读不到「只有 `@deepseek-ai/dsh-*` peer、且范围用 `||` 分支」的声明（`dsh-find-all` 就是这样被放行 → 安装器以 `incompatible-version` 拒绝 → 回滚也被拒 → 包被删）；现在按官方同序取全部 `@deepseek-ai/dsh*` peer 并支持 `||`，且判为不满足时 `enqueue` 直接拒绝、不再先卸载。② 回滚/报错消息的异步续体读的是会被下一项覆盖的 `busyBefore/busyLatest`（把同批 dsh-context 的 `0.95.0` 拼成了 find-all 的版本号）→ 改为 `startOne` 时的不可变快照 `itemBefore/itemLatest`。
+- 0.5.2：更新结果认 `application`：`applied`（0.3.x 多数是热重载）→ 行落 `current`、横幅说「已生效」不催重启；只有 `restart-required` 的才落新状态 `restart`（标签「重启生效」+ 原因）并计入待重启名单。重启弹窗的「已更新 N 个插件…」也只在有待重启项时出现。认不出的 `application` 仍走原来的 `unknown` 路径（不猜、不催重启）。
 
 ## 待办
 
