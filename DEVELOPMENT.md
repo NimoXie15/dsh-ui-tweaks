@@ -134,8 +134,13 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 ### 立即重启（模块 7）
 
-- `GET /restart` 只读方案 → 确认 → `POST` 才执行（202 后约 0.4s 退出）；非回环 403。
-- 三种模式（`planRestart` 纯函数）：桌面客户端 → `shell`（自己退出，由外壳弹官方对话框，在其中点「重启」）；TTY 里的 dsh → `relaunch`（detached 助手按原命令行重拉，剔除 `--inspect*`）；无 TTY/被监督 → `manual`（不给重启按钮）。
+- `GET /restart` 只读方案 → 确认 → `POST` 才执行；非回环 403。
+- 四种模式（`planRestart` 纯函数）：
+  - `app`（桌面客户端，0.5.7 起）：`POST` 后起 detached 助手 `lib/restart-helper.cjs`（`process.execPath` + Node 模式，job 走 argv），host **自己不退出**；助手等 1.5s → `taskkill /PID <Electron 主进程(process.ppid)> /F`（只按 PID，**不带 `/T`**——助手是 host 的子进程，`/T` 会把它自己带走）→ 等 host 随 IPC 断开自退（最多 15s，退不了就 `taskkill /PID <hostPid> /F`）→ 按镜像名清掉剩余同 exe 进程（tasklist CSV，排除助手自己）→ 用原 exe、无参数、去掉 `ELECTRON_RUN_AS_NODE` / `DSH_DESKTOP_NODE_EXECUTABLE` 的干净环境 detached 重新拉起。日志写 `ui-tweaks-restart.log`，前缀 `[desktop-restart-helper:pid]`。
+  - `shell`：桌面客户端但助手起不来（`startDesktopRestartHelper` 返回 false / 抛错）→ 回退旧流程：0.4s 后退出，由外壳弹官方「应用无法启动或已意外停止」对话框，在其中点「重启」。
+  - `relaunch`：TTY 里的 dsh → detached 助手按原命令行重拉，剔除 `--inspect*`；起不了助手退 `manual`。
+  - `manual`：无 TTY/被监督 → 不给重启按钮。
+- 真机确认（2026-12-20）：简单 detached 助手可行 —— 日志 `start → kill main … taskkill exit 0 → relaunch spawned pid=… → relaunch alive=true`，整个应用自动回来。Electron 主进程与 host 都在 Windows job 对象里（`IsProcessInJob=true`），但该 job 不是 kill-on-close，助手没被连坐；若将来官方改成 kill-on-close（日志停在 `kill main` 之后、没有 `relaunch spawned`），再按 Fyue7 的办法用 schtasks/WMI 在 job 外建一次性任务 + wscript 隐藏启动。
 - 执行前并行读会话运行态，三类结果都落同一确认面板；任何情况都要用户确认。确认后页面蒙皮 + `inert` + 锁滚动键。
 - 弹窗定位 `placeNear()`：贴按钮、优先下方、放不下翻上方；宽度/高度用 `getBoundingClientRect` 实测（Shadow DOM 没有官方 box-sizing 复位）。
 
@@ -191,6 +196,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.5.4：0.5.3 的绕过真机复测无效；加 `ime-trace` 诊断（见模块 19）确认真实输入法下的事件序列（keyCode、isComposing、先后顺序）、是否真走到 `acted`。诊断版先不发布。
 - 0.5.5：真机诊断给出结论（微软拼音正常 / 搜狗复现；搜狗常不发 keydown 229 直接 compositionstart，data 还带 Lexical 插的 ZW）→ 绕过触发点从 keydown 改到 `compositionstart` 捕获阶段（Lexical 的 root 监听之前）做同样的预删选区。保留了 `ime-trace`（加入 text 片段），因为这一版仍要真机确认。
 - 0.5.6：预删选区被真机否决（搜狗仍按旧选区替换）。改为 `compositionstart` 非折叠选区时 `stopImmediatePropagation()`，不让 Lexical 收到 start、由浏览器原生替换选区；Lexical 靠 input/compositionend 同步。仍带 `ime-trace`。**用户真机确认（2026-12-20）通过**：选中文字后用搜狗打字不再多吞。
+- 0.5.7：桌面端重启改为 `app` 模式（模块 7）：host 起 detached 助手 `lib/restart-helper.cjs`，助手杀 Electron 主进程（按 PID，不 `/T`）→ 等 host 退 → 按镜像名清残留 → 用去掉 `ELECTRON_RUN_AS_NODE` 的干净环境重新拉起原 exe；不再走官方的「应用无法启动或已意外停止」对话框。助手起不来退回旧 `shell` 流程。客户端加 `app` 的确认/进行中文案。**用户真机确认（2026-12-20）通过**：重启后应用自动回来。
 
 ## 待办
 
