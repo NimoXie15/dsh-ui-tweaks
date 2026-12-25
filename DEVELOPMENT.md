@@ -169,6 +169,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 ### 搜索面板「选会话」多选下拉（0.7.0，模块 18 内）
 
 - 候选：新增 `GET /api/ui-tweaks/search-sessions`（回环、仅 GET）→ `lib/search.js` 的 `listSearchCandidates(service, {archivedIds, signal})`：复用 `buildSearchCandidateIds`（与搜索同一候选/顺序/归档规则）→ `readTitleSnapshots(ids, signal)`（逐条 fulfilled/rejected，rejected 的标题留空，前端显示「（未命名会话）」）；无此方法或批量抛错时逐个 `readTitleFor` 兜底。不因单个标题失败丢候选。
+- **空白会话过滤（0.7.0 追加）**：`buildSearchCandidateIds(records, archivedIds, projections)` 多接一个 `sessionProjections` 服务，用官方 `getProjectionsFromCache(header, ["sessionListMetadata"])` 零 I/O 读 `blank`，`blank === true` 的会话（建了没用过：0 回合、无标题）直接不进候选——它们永远不可能命中，还会在下拉里显示成「（未命名会话）」。服务缺失 / 该会话还没有缓存行 / 键没注册时 `listMetadataOf` 返回 null，**不过滤**（宁可多列，不可漏搜）。搜索路由与候选路由共用同一规则，所以「全部（N）」与搜索的 `total` 一致。
 - 搜索白名单：`searchSavedSessions` 的 `opts.sessionIds` 是可选数组（空数组合法 → 0 候选；非数组忽略 → 全部，兼容旧客户端）；在候选集上按 Set 过滤，`total` 是选中候选数，`offset` 在选中范围内续扫。未知 id 被忽略。旧 8KB `readJsonBody` 改成可选第三参 `maxBytes`，搜索路由传 256KB，其它路由仍 8KB。
 - 客户端：打开面板时异步 GET 候选（可 abort；`candSeq` 防晚到）；状态 `sessions/selected/cand*` 都在 `st` 内，关闭即丢。按钮 `会话：加载中…` / `会话：全部（N）▾` / `会话：已选 k / N ▾` / `会话：未选（0 / N）▾` / `会话：全部（列表不可用）`（失败不阻塞搜索，按全部候选继续）。下拉（锚在 filter 行上、`hidden` 切换、点外面关）里是 `全选` checkbox（支持 indeterminate）+ 计数 + 标题 checkbox 列表；默认全选。
 - `pickAll` 变更：选中 → 全选；未选 → 清空；任何勾选变化走 `markRangeChanged`：递增 `seq`、abort 当前搜索、清空已有结果和分页，若之前搜过/在搜 → 状态「会话范围已改，按 Enter 重新搜索。」（不每勾一下自动重搜）。`startSearch`：全选/未加载 → 不传 `sessionIds`（=全部）；部分选中 → 传数组；0 个 → 面板提示「请至少选择一个会话」不发请求。
@@ -230,6 +231,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.6.0：模块 18 改自研内置全文会话搜索：新增 `lib/search.js` + host `POST /api/ui-tweaks/search` + 客户端 `dshuiw-sr-*` 面板；Ctrl+Shift+F 打开自己的面板，不再依赖/调用 `@ryuu-64/dsh-find-all`；只走官方 `sessionQuery` 的 `listSessions`/`readTitle`/`filterEvents`。规则与验收记录见 `COMPAT.md`。
 - 0.7.0：① 模块 18 加「选会话」多选下拉（默认全选、全选/清空/取消、改范围清旧结果并提示重搜、0 选拦截）；host 新增 `GET /api/ui-tweaks/search-sessions`、搜索请求支持 `sessionIds` 白名单、body 上限 256KB。② 新增模块 20 `find-in-session`：Ctrl+F 当前会话查找条，`完整会话` 用官方 client `sessions.binding().session.loadThrough(1)` 加载历史后做渲染文本查找（默认），`已加载` 不加载；高亮、上下条、计数、Esc。③ `features.inConversationFind` 新开关（默认开）。
 - 0.7.0（同版修的两个真机问题）：① **模块 2 滚动条边界锁** —— 拖到轨道顶端/底端且指针不动时不再每帧强写 `scrollTop`。旧实现会陷入循环：写 `scrollTop=0` → DSH 预置一页历史 → 滚动锚点把 `scrollTop` 推回去 → 下一帧又写 0 → 再加载一页；真机实测在顶端停 3 秒 `scrollHeight` 从 8,456 涨到 76,385、渲染轮次 281 → 1,798（新渲染的回合默认展开，用户看到的就是「折叠的上下文自己展开了」）。现在锁在边界时只渲染拇指、不写 `scrollTop`，指针移动超过 2px 才解锁；修后同样操作只加载一页（8,456、281 轮）。② **搜索面板「选会话」下拉被裁切** —— 对话框 `overflow:hidden` 会把绝对定位的下拉裁掉；改为挂到 `document.body`、`position:fixed` 定位（`placePicker` 按按钮/对话框矩形算 left/width/top，下方空间 <150px 时向上展开并限制 `max-height`，resize 时重摆位），关闭/卸载时从 body 摘掉。
+- 0.7.0（追加）：**空白会话不进候选** —— `buildSearchCandidateIds` 用 `sessionProjections.getProjectionsFromCache(header, ["sessionListMetadata"])` 读 `blank`，空白会话（0 回合、无标题）直接排除；服务缺失/无缓存行时不过滤。真机：候选 36 → 32、`blankSkipped: 4`、下拉不再出现「（未命名会话）」。
 
 ## 待办
 
