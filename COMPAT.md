@@ -11,17 +11,17 @@
 
 ## 0.3.0-rc.5 × 0.7.0 · 2026-12-25
 
-环境同上（Windows / DSH `0.3.0-rc.5` / desktop profile `link:` 自仓库 / DSH Web GUI + agent Chromium）。0.7.0 在 0.6.0 基础上加「选会话」多选下拉、Ctrl+F 当前会话查找，并修了两个真机问题（滚动条边界锁、下拉被裁切）。
+环境同上（Windows / DSH `0.3.0-rc.5` / desktop profile `link:` 自仓库 / DSH Web GUI + agent Chromium）。0.7.0 在 0.6.0 基础上加「选会话」多选下拉、Ctrl+F 当前会话查找，并修了三个真机问题：下拉被裁切、右侧栏打开时滚动条消失、**滚动条拖动触发 DSH 自动加载历史**（最后一个改了五版才定案，过程见 `DEVELOPMENT.md`）。
 
 **跑过的**
 
 - 搜索面板「选会话」：`GET /api/ui-tweaks/search-sessions` 真实返回 36 个候选（32 个有标题）；面板默认「会话：全部（36）」、下拉 36 项全勾；取消 1 项 → 「已选 35 / 36」；搜索状态「已扫描 7 / 35 个会话」（`total` 随选择变化，`sessionIds` 白名单生效）；全选/清空切换清掉旧结果并提示重搜；0 选提示「请至少选择一个会话」且不发请求；下拉 `document.body` + `position:fixed`，rect 202→492（290px 高 / 654 宽 / 36 项）完整可见（修前会被对话框 `overflow:hidden` 裁成一条）。
 - 空白会话过滤（0.7.0 追加）：`/search-sessions` 由 36 → **32**（`blankSkipped: 4`，`untitled: 0`）；`POST /search` 的 `total` 同步变 32；下拉不再出现「（未命名会话）」。被排除的 4 个会话在磁盘上都是 `blank: true / turns: 0 / title: null`（`session-796957d8…`、`514b95be…`、`776e4ee3…`、`d3d37fc6…`）。
 - Ctrl+F 当前会话查找（31k 事件会话）：打开聚焦、`范围：完整会话`；输入「输入法」触发 `loadThrough(1)`（计数「加载历史…」）→ `1 / 23`，`dshuiw-find`/`dshuiw-find-active` 两层高亮存在；「下一个」→ `2 / 23`，命中矩形落在滚动区内；切「已加载」→ 0 命中「无结果」且不触发加载；切回「完整会话」→ 复用已加载历史直接 `1 / 23`；Esc 关闭并清高亮。
-- 滚动条边界锁：拖到轨道顶端并保持 3 秒，`scrollHeight` 只从 4,322 → 8,456（一页）、渲染轮次 114 → 281、无 `[aria-expanded="true"]` 新增；修前同样操作会涨到 76,385、1,798 轮（循环触发「加载更早」）。
+- 滚动条拖动不再无限循环（0.7.0 第 4 版方案，已被最终方案取代）：增量映射把「拖到一半自动展开」的死循环消除了 —— 按住指针停在顶部 5 秒，`scrollHeight` / 轮次不再变化（修前 8,456 → 76,385、281 → 1,798 轮）。
 - Ctrl+F 不再整段加载（0.7.0 追加，最终形态）：`/session-find` 对当前会话「输入法」返回 `total 10 / docs 8 / firstSeq 10`；输入后窗口仍是 114 轮、`scrollHeight` 4,322（**没有自动加载**），计数 `0 / 10`、按钮「加载更早」；点一次只 `loadOlder()` 一页（早期 `loadThrough(firstSeq)` 一次拉 3 万条的版本已废弃）。查找条计数区固定 88px、「加载更早」用 `visibility` 占位，按钮长度不再跳。
 - 右侧栏打开时滚动条不再消失（0.7.0 追加）：侧栏关闭时宿主 1098..1112（与旧位置一致）；打开后官方调宽条 `width:0`、`left` 挪到 830，旧代码会 `display:none`；现在宿主 665..679（列右缘 652 + 13），thumb 可见（t 553 / h 72），拖动仍生效（scrollTop 0 → 1977）。
-- 拖动不再触发自动加载、可一路到顶（0.7.0 最终，真机）：dsh-web-shell（140 轮 / `scrollHeight` 7,486 / `clientHeight` 725）从 thumb 连续拖到 `scrollTop = 0`（拇指 76..133 = 轨道顶端），`scrollHeight` 全程保持 7,486、轮次保持 **140**；松手后 3 秒仍 0 / 7,486 / 140，`[data-chat-history]` 的 `transform` 已还原为 `""`。修前同一操作是 140 → 298 轮、`scrollHeight` 7,486 → 26,527，`scrollTop` 被弹到 19,041。
+- 拖动不再触发自动加载、可一路到顶（0.7.0 最终，真机）：dsh-web-shell（140 轮 / `scrollHeight` 7,486 / `clientHeight` 725）从 thumb 连续拖到 `scrollTop = 0`（拇指 76..133 = 轨道顶端），`scrollHeight` 全程保持 7,486、轮次保持 **140**；松手后 3 秒仍 0 / 7,486 / 140，`[data-chat-history]` 的 `getBoundingClientRect` 覆盖已 `delete`（`patched = false`）。修前同一操作是 140 → 298 轮、`scrollHeight` 7,486 → 26,527，`scrollTop` 被弹到 19,041。
 - **原生滚动条拖到顶不加载**（0.7.0 对照，真机）：直接拖 x≈1252 的原生滚动条到 `scrollTop=0`，按住期间 8 个 `scroll`、**0 个 `scrollend`**，`scrollHeight` 保持 7,486、轮次保持 140；松手后才有一次 `scrollend`，仍 140 轮。这解释了「官方不会自动加载」的真正原因。
 - 真实滚轮也会自动加载（0.7.0 对照，真机）：CDP `mouseWheel` 向上滚 2,400px，`scroll` 到 1,335 → `scrollend` → `hist-loading` → `hist-pendingConsumption` → `hist-idle`，140 → **298 轮**、`scrollHeight` 7,486 → 26,527。说明自动加载与输入方式无关，只取决于 `confirmHistoryStart()`。
 - 手动「加载更早」不受 shield 影响（0.7.0，真机）：拖到 `scrollTop=0` 松手（140 轮不变）后点官方按钮，仍正常加载到 298 轮 / 26,527。
@@ -33,7 +33,8 @@
 
 - 桌面 Electron 客户端的原生 `Ctrl+Shift+F` / `Ctrl+F` 键位本轮未按（Web 端用临时 `web:windows` 键位与 CDP `Input.dispatchKeyEvent` 触达，测完已清理 `dsh.keybindings.v1`）。
 - 浅色主题、macOS/Linux、超大历史下 `loadThrough` 的内存占用与取消延迟、`filterEvents` 的失败路径 UI 未验。
-- 滚动条边界锁只验了顶端；底端逻辑相同但未单独计时测量。
+- 桌面 Electron 客户端的原生滚动条拖动**未验**（本轮全部在 Web GUI 61010 上做，用 CDP `Input.dispatchMouseEvent` 驱动）；桌面端如表现不同需按同样步骤复测。
+- 拖动期间屏蔽自动加载用的是覆盖 `[data-chat-history].getBoundingClientRect`，若 DSH 后续版本改读别的属性（如 `offsetTop` / `getClientRects`）会失效，表现为拖到顶又自动加载。
 
 ## 0.3.0-rc.5 × 0.6.0 · 2026-12-25
 
