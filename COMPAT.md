@@ -25,6 +25,8 @@
 - **原生滚动条拖到顶不加载**（0.7.0 对照，真机）：直接拖 x≈1252 的原生滚动条到 `scrollTop=0`，按住期间 8 个 `scroll`、**0 个 `scrollend`**，`scrollHeight` 保持 7,486、轮次保持 140；松手后才有一次 `scrollend`，仍 140 轮。这解释了「官方不会自动加载」的真正原因。
 - 真实滚轮也会自动加载（0.7.0 对照，真机）：CDP `mouseWheel` 向上滚 2,400px，`scroll` 到 1,335 → `scrollend` → `hist-loading` → `hist-pendingConsumption` → `hist-idle`，140 → **298 轮**、`scrollHeight` 7,486 → 26,527。说明自动加载与输入方式无关，只取决于 `confirmHistoryStart()`。
 - 手动「加载更早」不受 shield 影响（0.7.0，真机）：拖到 `scrollTop=0` 松手（140 轮不变）后点官方按钮，仍正常加载到 298 轮 / 26,527。
+- 「加载更早」按钮拖动期间可见（0.7.0 追加，真机）：第一版用 `transform: translateY(-20000px)` 移动元素，按钮跟着消失在屏幕外（`edgeTop = -19908`）。改为只覆盖 `getBoundingClientRect`（报 `bottom ≈ -19882`）后，元素真实位置 `edgeTop = 92`，拖到顶时截图确认按钮清晰可见；松手 3 秒后 `patched = false`（已还原）、`scrollTop` 仍 0、轮次仍 140。
+- 拖到底与切会话回归（0.7.0，真机）：dsh-web-shell 拖到底 `scrollTop = 6761 = max`、拇指 610..667 = 轨道底端；切到 dsh-db-console（99 轮 / 2,807）`patched` 无残留，拖到顶 `scrollTop = 0`、99 轮不变、松手 3 秒后仍 0 / 99。
 - 离线：`lib/search.js` 0.6.0 的 46 条 + 0.7.0 新增 13 条（候选/批量标题/兜底/白名单/空数组/未知 id/兼容）全过；`node --check` 三个文件通过；closing check 通过。
 
 **未验证 / 边界**

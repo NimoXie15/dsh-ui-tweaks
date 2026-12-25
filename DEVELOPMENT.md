@@ -251,6 +251,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
   - 解法：拖动期间把 `[data-chat-history]` 用 `transform: translateY(-20000px)` 移出判定范围（transform 不触发 reflow、不改布局与可见性），让 `scroller.top - edge.bottom` 恒为正、`confirmHistoryStart()` 返回 false。松手后延迟 800ms（> 500ms 抽样周期）再还原，避免还原那一刻 `scrollTop` 还在加载区而被抽样命中。
   - 手动点「加载更早」不受影响（shield 只挡自动路径）：实测松手后点按钮仍 140 → 298 轮。
   - `applyDrag` 的行程比例改为**每次 pointermove 现算**（`range/maxTop`），不再用按下时的快照 —— 旧快照在 DSH 预置历史后失真，指针到顶却滚不到顶，表现为「拖到一半卡住，还得再拖一次」。
+  - **不能移动元素本身**：第一版用 `transform: translateY(-20000px)` 把 `[data-chat-history]` 挪出判定范围，结果按钮也一起消失在屏幕外 —— 拖到顶时看不到「加载更早」（官方滚动条拖到顶是一直可见的）。改为只覆盖该节点的 `getBoundingClientRect`，把 `bottom` 报成 `-20000` 量级，元素本身不动、按钮照常显示；还原时 `delete` 掉覆盖的方法。
 - 0.7.0（再追加，修消失）：**右侧栏打开时滚动条不再消失** —— 官方右侧调宽条在侧栏打开时被压成宽度 0（`left` 还挪到侧栏边界 830），旧 `place()` 因 `hb.width <= 0` 直接 `setHostVisible(false)`。改为按**对话列右缘**算位置：优先 `[data-conversation-content] [data-chat-flow]` 的 `right`，退回 `--dsh-chat-content-width` 公式，再退回调宽条/滚动区右缘；外扩 `COLUMN_INSET = 27`（实测 1112-1085）。真机：侧栏关闭 1098..1112（与旧位置一致），打开 665..679（列右缘 652+13），拖动仍生效（scrollTop 0→1977）。
 - 0.7.0（源码佐证）：「按住指针 DSH 就不会自动加载」的假设**不成立**。DSH 里 `historyInputHeld` 只喂给「加载更早」按钮的文案（`more`/`processing`），`checkHistory()` 的判定是
   `if (!input.hasMore || (this.historyIntent !== 'manual' && (this.reading.followingTail || !this.viewport.confirmHistoryStart()))) return;`
