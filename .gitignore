@@ -17,3 +17,6 @@ node_modules/
 # window-helper build artifacts (compiled on the fly by lib/index.js)
 lib/window-helper.dll
 lib/window-helper.lock
+
+# local temp
+.tmp-*
