@@ -242,6 +242,11 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.7.0（**更正上一行**）：护栏位置算错了 —— `confirmHistoryStart()` 的真实条件是 `scrollTop <= 2*clientHeight + edgeOffset`（`edgeOffset` = 「加载更早」那个 `[data-chat-history]` 元素底边在内容坐标里的位置，本机实测 42px），不是 `2*clientHeight`。原来夹到 `2*clientHeight`，仍比真实边界低 42px → 夹完还在自动加载区里，拖到那里照样触发。现在 `historyGuardTop()` 用 `2*clientHeight + edgeOffset + 32`，每次 `applyDrag` 现算（几何变了也不会错位）。
 - 0.7.0（**再更正**）：被护栏夹住后**松手也不落回真实位置**。落回顶部会立刻触发 DSH 的自动 `loadOlder()`，而它一页能加载上百轮（本机实测 140 → 298 轮、7,486 → 26,527），松手那一刻又「展开」一次。现在夹住就停在护栏处，要看更早历史由用户自己滚轮/点「加载更早」。松手后按真实 `scrollTop` 重新摆拇指（拖动中是跟指针走的冻结位置）。
 - 0.7.0（再追加，修消失）：**右侧栏打开时滚动条不再消失** —— 官方右侧调宽条在侧栏打开时被压成宽度 0（`left` 还挪到侧栏边界 830），旧 `place()` 因 `hb.width <= 0` 直接 `setHostVisible(false)`。改为按**对话列右缘**算位置：优先 `[data-conversation-content] [data-chat-flow]` 的 `right`，退回 `--dsh-chat-content-width` 公式，再退回调宽条/滚动区右缘；外扩 `COLUMN_INSET = 27`（实测 1112-1085）。真机：侧栏关闭 1098..1112（与旧位置一致），打开 665..679（列右缘 652+13），拖动仍生效（scrollTop 0→1977）。
+- 0.7.0（**根因定案**，读 DSH 源码 `dsh-client-ui-chat/lib/client.js`）：之前「按住指针 DSH 就不会自动加载」的假设**不成立**。DSH 里 `historyInputHeld` 只喂给「加载更早」按钮的文案（`more`/`processing`），`checkHistory()` 的判定是
+  `if (!input.hasMore || (this.historyIntent !== 'manual' && (this.reading.followingTail || !this.viewport.confirmHistoryStart()))) return;`
+  —— **完全不看 `historyInputHeld`**。而 `onHistoryPointerDown` 挂在 `[data-conversation-scroll]` 上（capture），我们自绘滚动条的指针事件发生在 `document.body` 下 shadow DOM 的 track 上，DSH 收不到 `pointerdown`，`historyPointer` 一直是 false。所以想让拖动不触发加载，**只能让 `confirmHistoryStart()` 为假**，也就是必须有护栏；靠「让 DSH 以为用户在拖」是走不通的。
+- 0.7.0（**再追加**）：护栏在 `pointerdown` 时冻结成 `dragGuardTop`，拖动路径不再每帧跑 `querySelector` + 两次 `getBoundingClientRect`（那是 0.4.3 已经从拖动路径里删掉的开销）。松手时用 `historyGuardTopNow()` 现算一次判断「是否仍被夹住」。
+- 0.7.0（**再追加**）：被护栏夹住时**拇指一起夹住**（`dragFixedTop`）。否则拇指跟指针到轨道顶、`scrollTop` 只到 73%（本机 dsh-db-console：行程 2082 被夹在 1524），松手后拇指跳回，看起来像「拖不动」。现在拇指停在护栏位置、与真实 `scrollTop` 一致。
 
 ## 待办
 
