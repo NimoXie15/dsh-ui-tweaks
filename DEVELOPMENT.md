@@ -257,6 +257,14 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
   - 松手 3 秒后 `patched = false`、仍 0 / 7,486 / 140；
   - 手动点「加载更早」仍正常 140 → 298；滚轮正常；拖到底 `scrollTop = 6761 = max`；切会话无残留。
   - **中间试过的三个方案都已废弃**：① 边界锁（拖到端点不再写 `scrollTop`）；② 护栏夹住 `scrollTop`（`2*clientHeight` → `2*clientHeight+edgeOffset+32`）；③ `transform` 移动元素。它们要么拖不到顶，要么把按钮移出屏幕，要么没消除循环。
+- 0.7.0（查找条改版，用户提的四点）：
+  1. **焦点不跟随** —— 原 `scrollIntoView` 会把整条消息拉进视野。改为按 `Range.getBoundingClientRect()` 算 `scrollTop` 并居中；矩形要**延后一帧**读（`requestAnimationFrame`），否则 `recompute` 刚跑完布局未落定，读到的是旧值（实测 target 算出 -249 而实际应为 0）。
+  2. **一行太长** —— 七个控件一行挤成很长一条。改两行：上行搜索框 + 关闭，下行计数 + 上下 + 范围 + 加载更早；面板固定 300px。
+  3. **范围按钮太长** —— 「范围：完整会话」整句塞按钮里。改 `<select>` 下拉，三项。
+  4. **缺「单次展开」** —— 新增第三档 `page`：不预先查宿主日志（`runFind` 里 `scope !== 'full'` 直接 `recompute`），`updateMoreBtn` 只要有查询词就给按钮，点一次 `loadOlder()` 翻一页。
+- 0.7.0（查找条连带修）：**程序化写 `scrollTop` 会触发 DSH 自动加载历史**。查找条滚动到命中时也会踩到（实测查「的」把 99 轮拉到 492 轮）。加 `shieldAutoLoad()`（与滚动条拖动同一手法：覆盖 `[data-chat-history].getBoundingClientRect`，延时 800ms 还原）。
+  - **踩坑**：第一版把 `shieldAutoLoad` 插到了 `installGlobalSearchShortcut`（模块 18）里，而调用点在 `installFindInSession`（模块 20），运行时报 `shieldAutoLoad is not defined`，`try/catch` 把错误吞了，表现为「函数被调用但 `scrollTop` 没变」。**两个模块各自独立闭包，不能跨模块引用。**
+- 0.7.0（插件详情页重启）：`findDetailTabSeat()` 认 `role=tab` 且命中「对话/轨迹/上下文/编队/统计」中至少 3 个的 tablist，作为详情页挂载点；详情页只挂「立即重启」（那里不是插件列表，放「检查更新」会误导）。
 - 0.7.0（再追加，修消失）：**右侧栏打开时滚动条不再消失** —— 官方右侧调宽条在侧栏打开时被压成宽度 0（`left` 还挪到侧栏边界 830），旧 `place()` 因 `hb.width <= 0` 直接 `setHostVisible(false)`。改为按**对话列右缘**算位置：优先 `[data-conversation-content] [data-chat-flow]` 的 `right`，退回 `--dsh-chat-content-width` 公式，再退回调宽条/滚动区右缘；外扩 `COLUMN_INSET = 27`（实测 1112-1085）。真机：侧栏关闭 1098..1112（与旧位置一致），打开 665..679（列右缘 652+13），拖动仍生效（scrollTop 0→1977）。
 - 0.7.0（源码佐证）：「按住指针 DSH 就不会自动加载」的假设**不成立**。DSH 里 `historyInputHeld` 只喂给「加载更早」按钮的文案（`more`/`processing`），`checkHistory()` 的判定是
   `if (!input.hasMore || (this.historyIntent !== 'manual' && (this.reading.followingTail || !this.viewport.confirmHistoryStart()))) return;`
