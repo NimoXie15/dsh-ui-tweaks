@@ -155,6 +155,17 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 验证限制：CDP `Input.imeSetComposition` 的合成路径复刻不出这个偶发 bug，自动化只能证明「绕过后的输入结果正确」；是否真的修好要 Windows 真机中文输入法复测。
 - 真机诊断（0.5.4）：`installImeSelectionFix` 在 composer 内记录 `keydown` / `composition*` / `beforeinput` / `input` / `acted` 事件序列（keyCode、isComposing、inputType、data、选区文本与草稿长度），最后事件后空闲 800ms 以 tag **`ime-trace`** 上送 `client-log`；组字前最近 8 次 composer keydown 也一并带上（不要求 keyCode 是 229）。
 
+### 内置全文会话搜索（模块 18，`features.globalSearchShortcut`）
+
+- v0.6.0 起自研，**不依赖 `@ryuu-64/dsh-find-all`**：不调用它的命令，也不按 aria-label 点它的侧栏按钮。命令仍是 `ui-tweaks.global-search`，默认只在 desktop 三平台绑 Ctrl+Shift+F（`regions: page/editable`）；快捷键服务晚就绪时仍用 inject + 轮询兜底。
+- 数据通路：客户端面板 → `POST /api/ui-tweaks/search {query, offset}`（回环、仅 POST、8KB body 上限）→ `lib/search.js` 的 `searchSavedSessions` → 官方 `sessionQuery` 的**公开读方法**：`listSessions()`（候选：有字符串 cwd、`origin !== 'subagent'`，并按 `workspaceRegistry.archivedSessionIds` 排除归档）→ `readTitle()`（缺则 `readTitleSnapshot()`；标题命中）→ `filterEvents(id, [{kind:'type',values:['user/message','assistant/message']},{kind:'text',text:query}])`（正文命中 + 摘要）。不读数据库/日志、不建索引、不需要 FTS 后端、不落盘、不写日志。
+- 语义：与官方 `compileSessionTextFilter` 同——查询整串按空白切词后作为**字面量**匹配（元字符转义），词间 `\s+`，`iu` 大小写不敏感；不是任意顺序多词、不是正则/模糊。用户消息接受 `current`/`shadowed`；助手消息只接受 `current`（排除重试留下的旧回复）。摘要把空白折成单空格并回传 `hlStart/hlEnd` 给面板画 `<mark>`。`readTitle` 的三种形状都容忍。
+- 预算与状态：单页最多 40 条；每个候选人之前检查 1.5s 软时间预算、`signal`；没扫完/结果满都返回 `{scanned,total,hasMore,truncated,budgetHit,partial,complete}`，面板给「继续搜索」（带 `offset=scanned` 再请求；候选每次重列，期间变化允许轻微漂移）。单会话 `readTitle`/`filterEvents` 抛错只计入 `failed`（面板说「N 个会话读取失败，结果可能不全」）；`listSessions` 抛错 → `list-failed`；查询 trim 后 1..200 个 UTF-16 单元，空/超长 → `invalid-query`（400）。没有 `sessionQuery` 或缺 `listSessions`/`filterEvents`/`readTitle` 任一 → `unavailable`（200 + ok:false；面板显示「搜索不可用」，其它模块照常）。
+- 能力探测与解耦：不按版本号判断，host 在每次请求时 `ctx.get('sessionQuery')` 并 `typeof` 检查；`workspaceRegistry` 取不到就不排除归档。返回值只用普通 JSON；客户端 `seq` 递增丢弃晚到的旧回包；`res.on('close')` 时 abort（`AbortController` 传给 `listSessions`/`readTitle`；`filterEvents` 官方签名没有 signal，超大单个会话的这次调用无法瞬时打断，只在会话之间检查预算/取消）。查询不持久化，只记住本次页面内存的 `lastQuery`。
+- 界面（原生 DOM，无 React）：`dshuiw-sr-*` 样式（深浅按页面背景亮度 `themeOf()`），输入框 autofocus，Enter 提交，Esc 关，点遮罩关，关闭后把焦点还给打开前的元素；状态区分别呈现：进行中 / 有结果（数量、已扫 x/y）/ 部分（失败数、未扫完）/ 无结果 / 不可用 / 失败 / 超时。点结果调 `uiWorkspace.openSession(sessionId)`（先 `rootCtx.get('uiWorkspace')`，再 `uiWorkspaceService` 兜底）；失败时面板内提示「打不开会话：当前 DSH 未提供 uiWorkspace.openSession」，不静默吞。
+- 只读依赖与失败面：`sessionQuery`（listSessions / readTitle 或 readTitleSnapshot / filterEvents）、`workspaceRegistry.archivedSessionIds`、`uiWorkspace.openSession`、`shortcuts`；官方改方法名/签名或去掉任一服务 → 对应功能降级为可读提示（不抛到 apply 外面）；模块由 `guard("global-search-shortcut", …)` 独立包住，`onDispose` 清掉轮询、已注册命令、打开的面板、CSS。
+- 已知限制：只搜标题 + 已保存的用户/助手正文（不搜思考、工具、子代理、附件文字）；归档默认排除；大历史要「继续搜索」；点结果只打开会话，不跳消息内位置；不提供多词任意顺序/正则/模糊/拼音。
+
 ## 验证手法
 
 1. 求值 `sr.innerHTML` 里那段 `<style>`，用真实 CSS + 手写 markup 在无头 Edge 里量间距；
@@ -197,6 +208,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.5.5：真机诊断给出结论（微软拼音正常 / 搜狗复现；搜狗常不发 keydown 229 直接 compositionstart，data 还带 Lexical 插的 ZW）→ 绕过触发点从 keydown 改到 `compositionstart` 捕获阶段（Lexical 的 root 监听之前）做同样的预删选区。保留了 `ime-trace`（加入 text 片段），因为这一版仍要真机确认。
 - 0.5.6：预删选区被真机否决（搜狗仍按旧选区替换）。改为 `compositionstart` 非折叠选区时 `stopImmediatePropagation()`，不让 Lexical 收到 start、由浏览器原生替换选区；Lexical 靠 input/compositionend 同步。仍带 `ime-trace`。**用户真机确认（2026-12-20）通过**：选中文字后用搜狗打字不再多吞。
 - 0.5.7：桌面端重启改为 `app` 模式（模块 7）：host 起 detached 助手 `lib/restart-helper.cjs`，助手杀 Electron 主进程（按 PID，不 `/T`）→ 等 host 退 → 按镜像名清残留 → 用去掉 `ELECTRON_RUN_AS_NODE` 的干净环境重新拉起原 exe；不再走官方的「应用无法启动或已意外停止」对话框。助手起不来退回旧 `shell` 流程。客户端加 `app` 的确认/进行中文案。**用户真机确认（2026-12-20）通过**：重启后应用自动回来。
+- 0.6.0：模块 18 改自研内置全文会话搜索：新增 `lib/search.js` + host `POST /api/ui-tweaks/search` + 客户端 `dshuiw-sr-*` 面板；Ctrl+Shift+F 打开自己的面板，不再依赖/调用 `@ryuu-64/dsh-find-all`；只走官方 `sessionQuery` 的 `listSessions`/`readTitle`/`filterEvents`。规则与验收记录见 `COMPAT.md`。
 
 ## 待办
 

@@ -1,0 +1,35 @@
+# 兼容性验收记录
+
+> 规则见 `.dsh/skills/deepseek-harness.md` 的「兼容声明与低耦合」：`dsh.engines.dsh` / peer 范围只是**允许安装**的门禁，不是兼容证明。要声称支持某个 DSH 版本，必须在该确切版本上跑过验收并记在这里；没跑过的写「未验证」。
+>
+> 本表从 0.6.0 起逐条登记；更早版本（0.5.6 输入法、0.5.7 桌面重启等）的真机验收记录散落在 `DEVELOPMENT.md` 版本要点里，没有统一成表格。
+
+| DSH 版本 | 插件版本 | 验收日期 | 验收范围 | 未验证 / 边界 |
+| --- | --- | --- | --- | --- |
+| 0.3.0-rc.5 | 0.6.0 | 2026-12-25 | 见下 | 见下 |
+
+## 0.3.0-rc.5 × 0.6.0 · 2026-12-25
+
+环境：Windows，DSH `0.3.0-rc.5`（运行时 `Runtime.getVersion` 与 app.asar 包版本一致），desktop profile（本插件 `link:` 自仓库），通过 DSH Web GUI 在 Chromium（agent 浏览器）里验收。桌面 Electron 客户端的窗口本轮没有单独点测。
+
+**跑过的**
+
+- 插件加载：页面 `window.__DSHUIW_BUILD__ === "0.6.0"`；未出现 `skipping profile bundle`/兼容门禁；新客户端模块的快捷键命令已注册（通过临时放宽的 Web 键位触达）。
+- host 新路由（页面内已鉴权的 `fetch`）：`POST /api/ui-tweaks/search {"query":"输入法"}` → 200、`ok:true`、返回带标题/摘要/高亮的会话结果（当次扫描 36 个候选中的 9 个、`hasMore:true`、因 1.5s 软预算 `budgetHit:true`）；随后 UI 内同一查询返回结果。
+- UI（临时在 `localStorage["dsh.keybindings.v1"]` 给 `ui-tweaks.global-search` 加了 `web:windows` 的 `Ctrl+Shift+F` 绑定并刷新，测完已删除该键并刷新）：
+  - `Ctrl+Shift+F` 打开面板；输入框自动聚焦、`aria-label="全文会话搜索"`、深浅主题取到 `dark`、独有 CSS 节点存在。
+  - 输入「输入法」→ Enter → 结果出现，摘要带 `<mark>输入法</mark>`；状态「找到 1 条（已扫描 8 / 36 个会话） 还有会话没扫完，可继续搜索。」，底部出现「继续搜索」。
+  - 点「继续搜索」→ 状态变为「已扫描 13 / 36…」、结果增至 2 条（续扫 `offset=scanned` 生效）。
+  - 点第一条结果 → 面板关闭，会话被打开（页面标题变为 `better-obsidian — DeepSeek Harness`）；`uiWorkspace.openSession` 生效。
+  - 再次 `Ctrl+Shift+F` → 面板打开，上次查询仍在输入框；Esc 关闭。
+  - 空查询 Enter → 状态「请输入关键字」。
+  - 无命中查询 → 「这一批没有命中，还有会话没搜完。 还有会话没扫完，可继续搜索。」（未误报完整）。
+  - 把 `window.fetch` 临时打桩返回 `{ok:false,code:"unavailable"}` → 面板显示「搜索不可用：当前 DSH 未提供所需的会话查询能力（sessionQuery）。」，恢复 `fetch` 后无残留。
+- 离线断言（`lib/search.js` + 桩 `sessionQuery`）：46 条全过（normalize、正则转义/空白/大小写、能力探测、候选/文档可见性、snippet 高亮、标题命中、正文命中、归档排除、title 读取失败计数、limit/offset、budget、list-failed、不可用）。`node --check lib/client.js lib/index.js lib/search.js` 通过。
+
+**未验证 / 边界**
+
+- 桌面 Electron 客户端里 **原生键位 `Ctrl+Shift+F`** 本身没有在本轮按（它是 desktop-only 默认键；本轮验证 UI 用的是临时 web 键位）；0.3.0-rc.4 及更早版本未对 0.6.0 复测。
+- 真实（非打桩）的 `unavailable` / `list-failed` / 单个会话读取失败（`failed` 计数）UI 路径未单独触发；只有离线桩断言与 fetch 打桩的 unavailable 路径。
+- 浅色主题（只验了 dark）、macOS/Linux、超大历史/取消延迟（`filterEvents` 无 signal，单次调用不能瞬时打断）未验。
+- 归档排除、`user/message` 的 `shadowed` 接受 / `assistant/message` 只收 `current` 的语义靠官方 `documents.ts`/`extraction.ts` 源码与离线桩确认，未逐类构造真实会话验证。
