@@ -239,6 +239,8 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.7.0（再追加，修拖动打架）：**滚动条拖动不再与 DSH 的「加载更早」互相拉扯** —— 删掉 rAF 循环与 `onDocScroll` 里的回写，`scrollTop` 只在 `pointermove` 里写一次；`onDocScroll` 只 `render()` 同步拇指。旧实现每帧回写会与 DSH 预置历史/滚动锚点来回拉锯（表现为拖到一半内容突然展开、疯狂加载）。
 - 0.7.0（再追加，修拖动跳变）：**拖动期间冻结几何** —— 按下时快照 `dragMaxTop / dragRange / dragThumbH`，拖动中 DSH 预置历史（`scrollHeight` 变大、拇指变矮）也不重算，拇指不会缩一下/跳一下；松手后恢复实时几何。
 - 0.7.0（再追加，修「拖到一半自动展开」）：**拖动中不写进 DSH 的自动加载区** —— DSH 的 `confirmHistoryStart()` 是「滚动区顶部 2 个视口内」就自动 `loadOlder()`；拖动时每移动一次写一次 `scrollTop`，就会一页页预置历史、内容当场「展开」。现在拖动中的写入被夹在 `clientHeight * 2` 之外（拇指仍跟指针走），松手时才落到真实位置（最多触发一次加载）。
+- 0.7.0（**更正上一行**）：护栏位置算错了 —— `confirmHistoryStart()` 的真实条件是 `scrollTop <= 2*clientHeight + edgeOffset`（`edgeOffset` = 「加载更早」那个 `[data-chat-history]` 元素底边在内容坐标里的位置，本机实测 42px），不是 `2*clientHeight`。原来夹到 `2*clientHeight`，仍比真实边界低 42px → 夹完还在自动加载区里，拖到那里照样触发。现在 `historyGuardTop()` 用 `2*clientHeight + edgeOffset + 32`，每次 `applyDrag` 现算（几何变了也不会错位）。
+- 0.7.0（**再更正**）：被护栏夹住后**松手也不落回真实位置**。落回顶部会立刻触发 DSH 的自动 `loadOlder()`，而它一页能加载上百轮（本机实测 140 → 298 轮、7,486 → 26,527），松手那一刻又「展开」一次。现在夹住就停在护栏处，要看更早历史由用户自己滚轮/点「加载更早」。松手后按真实 `scrollTop` 重新摆拇指（拖动中是跟指针走的冻结位置）。
 - 0.7.0（再追加，修消失）：**右侧栏打开时滚动条不再消失** —— 官方右侧调宽条在侧栏打开时被压成宽度 0（`left` 还挪到侧栏边界 830），旧 `place()` 因 `hb.width <= 0` 直接 `setHostVisible(false)`。改为按**对话列右缘**算位置：优先 `[data-conversation-content] [data-chat-flow]` 的 `right`，退回 `--dsh-chat-content-width` 公式，再退回调宽条/滚动区右缘；外扩 `COLUMN_INSET = 27`（实测 1112-1085）。真机：侧栏关闭 1098..1112（与旧位置一致），打开 665..679（列右缘 652+13），拖动仍生效（scrollTop 0→1977）。
 
 ## 待办
