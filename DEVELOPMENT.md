@@ -53,10 +53,11 @@
 
 - pnpm 的 `minimumReleaseAge` 有两条独立路径：**门禁**（校验磁盘上已有 lockfile，任一未成熟条目 → 整个 profile 安装失败，写精确版本也救不了）与**解析**（显式 `name@版本` 会写入 `minimumReleaseAgeExclude` 并照常安装，只绕开解析）。排查必须用客户端自带的 pnpm 复现。
 - 豁免表同包多条时只有**靠前那条生效**（非并集），陈旧条会静默遮蔽新条 → host 的 `normalizeReleaseAgeExcludes()` 收敛成每包一条（结果恒为原条目子集），写前备份、原子替换、写后重读、幂等。
-- **冷却**：拉全量 packument 读 `time[版本]`（`/latest` 与 abbreviated 都没有 `time`）；未成熟标「冷静期中」，标签不可点安装，到点（+3s）自动重查；反推窗口只接受 (0, 30 天]。
+- **不做冷静期**（0.7.0 起，以官方逻辑为准）：官方插件页不检查 `minimumReleaseAge`，只看版本号；且我们用精确版本 spec，pnpm 会自动写豁免并照常安装。原来那套「未成熟标 cooling、标签不可点」已整体移除，避免「官方能升、我们显示要等」。`policyWindowMs` 只保留给「强制更新」这条显式路径。
+- **版本比对走官方 `listVersions`**（0.7.0 起）：`ctx.remote.pluginManager.listVersions(name, {})` 返回全部版本（含预发布），每个版本自带 `bundle` / `deprecated` / `incompatible`（后者就是「与当前 DSH 不兼容」，官方已算好）。筛法同官方 `updateCandidate`，但**不排除 prerelease**。拿不到该接口时退回 registry `/latest`。比对**限并发 4 路**，每个查完立刻刷 UI（官方是串行但逐个 patch，用户看到的是「陆续出现」）。
 - **强制更新**三段式：入口 → `precheck-exempt` 只读预检（只扫 profile 直连依赖）→ 拦路者清单/二次确认 → `force-exempt` 写豁免（目标插块首）→ 安装；`enqueue(name,{force:true})` 是唯一放行入口。
-- **成熟期硬闸**：`startOne` 装前调 `guardMaturity`；未成熟且非强制 → 落回 cooling。registry 无发布时间、目标版本未知等数据源不可用情形一律放行。
-- **更新 = 原地覆盖优先**：HMR 运行时 `installBundle` 对已装包必报 `already-installed`（判据是包名在 profile 依赖里，与版本无关）→ 退回 `removeBundle` → `waitBundlesGone()`（10s 上限，400ms 间隔）→ `installRetrying()`（3 次 × 1.5s）。失败回滚原版本；`unknown` 不回滚，改为复查并尽量装回。桌面端还会把失败包成 `{ok:true, value:{application:"failed", error}}`，判定必须看 `application`，不能只看 `ok`。
+- **成熟期硬闸已移除**（0.7.0 起）：`guardMaturity` 现在直接放行。
+- **更新 = 原地覆盖优先**：HMR 运行时 `installBundle` 对已装包必报 `already-installed`（判据是包名在 profile 依赖里，与版本无关）→ 退回 `removeBundle` → `waitBundlesGone()`（10s 上限，400ms 间隔）→ `installRetrying()`（3 次 × 1.5s）。**装新版失败时用 `name@卸载前版本` 装回**（0.7.0 起对齐官方 `updateBundle` 的 `restore` 步骤；此前没有回滚，新版装不上插件就丢了），返回 `restored` / `restoreError` 供上层提示。`unknown` 不回滚，改为复查并尽量装回。桌面端还会把失败包成 `{ok:true, value:{application:"failed", error}}`，判定必须看 `application`，不能只看 `ok`。
 - **两步前先验来源**：`preflight-source` 查 registry 目标版本存在且 tarball 可下载（`Range: bytes=0-0`），失败**不卸载**，落「更新失败」+ 悬停技术原因；host 未重启时按「无法预检」放行。
 - **自更新只走 CLI**：`removeBundle` 在 HMR 下会先卸载本插件，后续步骤永远跑不到 → `enqueue`/`startOne` 对 SELF 短路，标「手动更新」并给一条 CLI 命令。
 - **看门狗按进度判活**：订阅 `plugin-manager/install-*` 心跳，无输出 90s 只提示「仍在运行」，单项 15 分钟才判超时；`releaseBusy()` 要求底层链收尾 + 终态已判定。取消只作用于目标项，排队项继续。
