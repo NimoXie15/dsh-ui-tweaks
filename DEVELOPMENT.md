@@ -4,7 +4,7 @@
 
 ## 骨架
 
-- `lib/index.js`：host 半区，回环路由统一前缀 `/api/ui-tweaks/`：`local-plugins`（本地来源 + DSH 版本）、`normalize-excludes`（豁免表归并）、`precheck-exempt` / `force-exempt`、`schedule-exempt-cleanup`、`open-path`、`open-apps`、`read-text`、`preflight-source`、`restart`、`list-dir`（客户端路径选择器的列目录，只读）。
+- `lib/index.js`：host 半区，回环路由统一前缀 `/api/ui-tweaks/`：`local-plugins`（本地来源 + DSH 版本）、`normalize-excludes`（豁免表归并）、`open-path`、`open-apps`、`read-text`、`preflight-source`、`restart`、`list-dir`（客户端路径选择器的列目录，只读）。
 - `lib/client.js`：浏览器半区，`module.exports = { name, apply, inject }`，`apply(ctx)` 由客户端 cordis 调用。
   客户端模块 16（`installPathPicker`）把选择器挂到 `window.__DSHUIW_PICK__`，供其它插件调用；纯 DOM、无 React 依赖，与 `/api/ui-tweaks/list-dir` 配套。
 上次位置存 `dshuiw-lastdir`（选文件 / 选目录共用；读不到时回退到旧的 `dshuiw-lastdir-<mode>` 键）。文件行单击只选中（`.dshuiw-row.sel`），双击或点右下角「选择这个文件」才返回；目录单击进入，目录模式按钮为「选择这个目录」。开关为 `features.pathPicker`（默认开，改动后需重启）；关掉后不安装该模块，`window.__DSHUIW_PICK__` 不存在。
@@ -53,16 +53,14 @@
 
 - pnpm 的 `minimumReleaseAge` 有两条独立路径：**门禁**（校验磁盘上已有 lockfile，任一未成熟条目 → 整个 profile 安装失败，写精确版本也救不了）与**解析**（显式 `name@版本` 会写入 `minimumReleaseAgeExclude` 并照常安装，只绕开解析）。排查必须用客户端自带的 pnpm 复现。
 - 豁免表同包多条时只有**靠前那条生效**（非并集），陈旧条会静默遮蔽新条 → host 的 `normalizeReleaseAgeExcludes()` 收敛成每包一条（结果恒为原条目子集），写前备份、原子替换、写后重读、幂等。
-- **不做冷静期**（0.7.0 起，以官方逻辑为准）：官方插件页不检查 `minimumReleaseAge`，只看版本号；且我们用精确版本 spec，pnpm 会自动写豁免并照常安装。原来那套「未成熟标 cooling、标签不可点」已整体移除，避免「官方能升、我们显示要等」。`policyWindowMs` 只保留给「强制更新」这条显式路径。
+- **不做冷静期**（0.7.0 起，以官方逻辑为准）：官方插件页不检查 `minimumReleaseAge`，只看版本号；且我们用精确版本 spec，pnpm 会自动写豁免并照常安装。冷却期状态 / 拦截与「强制更新」整套（含 host 的 `precheck-exempt` / `force-exempt` / `schedule-exempt-cleanup` 三条路由与清理定时器）已删除，只留 `normalize-excludes` 归并。
 - **版本比对走官方 `listVersions`**（0.7.0 起）：`ctx.remote.pluginManager.listVersions(name, {})` 返回全部版本（含预发布），每个版本自带 `bundle` / `deprecated` / `incompatible`（后者就是「与当前 DSH 不兼容」，官方已算好）。筛法同官方 `updateCandidate`，但**不排除 prerelease**。拿不到该接口时退回 registry `/latest`。比对**限并发 4 路**，每个查完立刻刷 UI（官方是串行但逐个 patch，用户看到的是「陆续出现」）。
-- **强制更新**三段式：入口 → `precheck-exempt` 只读预检（只扫 profile 直连依赖）→ 拦路者清单/二次确认 → `force-exempt` 写豁免（目标插块首）→ 安装；`enqueue(name,{force:true})` 是唯一放行入口。
-- **成熟期硬闸已移除**（0.7.0 起）：`guardMaturity` 现在直接放行。
 - **更新 = 原地覆盖优先**：HMR 运行时 `installBundle` 对已装包必报 `already-installed`（判据是包名在 profile 依赖里，与版本无关）→ 退回 `removeBundle` → `waitBundlesGone()`（10s 上限，400ms 间隔）→ `installRetrying()`（3 次 × 1.5s）。**装新版失败时用 `name@卸载前版本` 装回**（0.7.0 起对齐官方 `updateBundle` 的 `restore` 步骤；此前没有回滚，新版装不上插件就丢了），返回 `restored` / `restoreError` 供上层提示。`unknown` 不回滚，改为复查并尽量装回。桌面端还会把失败包成 `{ok:true, value:{application:"failed", error}}`，判定必须看 `application`，不能只看 `ok`。
 - **两步前先验来源**：`preflight-source` 查 registry 目标版本存在且 tarball 可下载（`Range: bytes=0-0`），失败**不卸载**，落「更新失败」+ 悬停技术原因；host 未重启时按「无法预检」放行。
 - **自更新只走 CLI**：`removeBundle` 在 HMR 下会先卸载本插件，后续步骤永远跑不到 → `enqueue`/`startOne` 对 SELF 短路，标「手动更新」并给一条 CLI 命令。
 - **看门狗按进度判活**：订阅 `plugin-manager/install-*` 心跳，无输出 90s 只提示「仍在运行」，单项 15 分钟才判超时；`releaseBusy()` 要求底层链收尾 + 终态已判定。取消只作用于目标项，排队项继续。
 - **registry / host 请求必须有超时**（`/latest` 12s、来源名单 8s）：串行比对里一个挂起请求会让全部行停在「正在比对」。
-- 豁免表写 YAML 必须经 `yamlScalar()`（scoped 包名裸写会让整个 `pnpm-workspace.yaml` 解析失败）；强制写的豁免要**到期才删**（`schedule-exempt-cleanup`），提前删会让后续所有 pnpm 操作被整体拒绝。
+- 豁免表写 YAML 必须经 `yamlScalar()`（scoped 包名裸写会让整个 `pnpm-workspace.yaml` 解析失败）。
 - **版本门禁**：取法与官方判定同序 —— `dsh.engines.dsh` → 顶层 `engines.dsh`（有任何一个就只看它）→ 否则 `peerDependencies` 里**所有** `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 都要满足。`meetsDsh()` 支持 `||` 分支（任一分支的 AND 子句全满足即通过），无法解析返回 `null`（不拦）；文案由 `dshRequirementText()` 生成。目标版本判为不满足 → 行状态 `dsh`，`enqueue` 直接拒绝、**连卸载都不做**（0.3.0 上 find-all 曾因旧门禁读不到这类 peer 被卸了却装不回来）。
 - **更新结果要认 `application`**（0.3.x）：安装结果的 `application` 是 `applied`（热重载已生效，多数情况）或 `restart-required`（要重启，带 `restartReason`：no-hmr / package-moved / host-module / unmanaged-plugin / module-comparison）。`applied` 的行落 `current`、不进待重启名单、横幅说「已生效」不催重启；`restart-required` 的行落新状态 `restart`（标签「重启生效」+ why 里写原因）、记进 `updatedRestartReasons`，只有它们才让横幅/重启弹窗说「需重启后生效」。认不出的 `application` 仍走原来的 `unknown` 路径（不猜、不催重启）。不要把两者混成一句「重启后生效」——那会让用户在热重载已经生效的情况下白重启一次。
 - 「Auto review」提醒条只读检测（含 `auto` 预设的驻留会话），不写设置、不拦操作。
@@ -234,44 +232,15 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.5.7：桌面端重启改为 `app` 模式（模块 7）：host 起 detached 助手 `lib/restart-helper.cjs`，助手杀 Electron 主进程（按 PID，不 `/T`）→ 等 host 退 → 按镜像名清残留 → 用去掉 `ELECTRON_RUN_AS_NODE` 的干净环境重新拉起原 exe；不再走官方的「应用无法启动或已意外停止」对话框。助手起不来退回旧 `shell` 流程。客户端加 `app` 的确认/进行中文案。**用户真机确认（2026-12-20）通过**：重启后应用自动回来。
 - 0.6.0：模块 18 改自研内置全文会话搜索：新增 `lib/search.js` + host `POST /api/ui-tweaks/search` + 客户端 `dshuiw-sr-*` 面板；Ctrl+Shift+F 打开自己的面板，不再依赖/调用 `@ryuu-64/dsh-find-all`；只走官方 `sessionQuery` 的 `listSessions`/`readTitle`/`filterEvents`。规则与验收记录见 `COMPAT.md`。
 - 0.7.0：① 模块 18 加「选会话」多选下拉（默认全选、全选/清空/取消、改范围清旧结果并提示重搜、0 选拦截）；host 新增 `GET /api/ui-tweaks/search-sessions`、搜索请求支持 `sessionIds` 白名单、body 上限 256KB。② 新增模块 20 `find-in-session`：Ctrl+F 当前会话查找条，`完整会话` 用官方 client `sessions.binding().session.loadThrough(1)` 加载历史后做渲染文本查找（默认），`已加载` 不加载；高亮、上下条、计数、Esc。③ `features.inConversationFind` 新开关（默认开）。
-- 0.7.0（同版修的两个真机问题）：① **模块 2 滚动条边界锁** —— 拖到轨道顶端/底端且指针不动时不再每帧强写 `scrollTop`。旧实现会陷入循环：写 `scrollTop=0` → DSH 预置一页历史 → 滚动锚点把 `scrollTop` 推回去 → 下一帧又写 0 → 再加载一页；真机实测在顶端停 3 秒 `scrollHeight` 从 8,456 涨到 76,385、渲染轮次 281 → 1,798（新渲染的回合默认展开，用户看到的就是「折叠的上下文自己展开了」）。现在锁在边界时只渲染拇指、不写 `scrollTop`，指针移动超过 2px 才解锁；修后同样操作只加载一页（8,456、281 轮）。② **搜索面板「选会话」下拉被裁切** —— 对话框 `overflow:hidden` 会把绝对定位的下拉裁掉；改为挂到 `document.body`、`position:fixed` 定位（`placePicker` 按按钮/对话框矩形算 left/width/top，下方空间 <150px 时向上展开并限制 `max-height`，resize 时重摆位），关闭/卸载时从 body 摘掉。
-- 0.7.0（追加）：**空白会话不进候选** —— `buildSearchCandidateIds` 用 `sessionProjections.getProjectionsFromCache(header, ["sessionListMetadata"])` 读 `blank`，空白会话（0 回合、无标题）直接排除；服务缺失/无缓存行时不过滤。真机：候选 36 → 32、`blankSkipped: 4`、下拉不再出现「（未命名会话）」。
-- 0.7.0（再追加，修卡死）：**Ctrl+F 不再整段加载历史** —— 新增 `POST /api/ui-tweaks/session-find`（宿主 `filterEvents` 返回命中 seq/出现次数），客户端只显示「加载更早」按钮，**点一次只 `loadOlder()` 一页**（早期版本是 `loadThrough(firstSeq)`，一次拉 3 万条，仍然卡）。查找条计数区固定 88px、「加载更早」用 `visibility` 占位，按钮长度不再跳。
-- 0.7.0（再追加，修拖动打架）：**滚动条拖动不再与 DSH 的「加载更早」互相拉扯** —— 删掉 rAF 循环与 `onDocScroll` 里的回写，`scrollTop` 只在 `pointermove` 里写一次；`onDocScroll` 只 `render()` 同步拇指。旧实现每帧回写会与 DSH 预置历史/滚动锚点来回拉锯（表现为拖到一半内容突然展开、疯狂加载）。
-- 0.7.0（再追加，修拖动跳变）：**拖动期间冻结几何** —— 按下时快照 `dragMaxTop / dragRange / dragThumbH`，拖动中 DSH 预置历史（`scrollHeight` 变大、拇指变矮）也不重算，拇指不会缩一下/跳一下；松手后恢复实时几何。
-- 0.7.0（**最终方案，推翻前两版的护栏思路**）：**拖动改为增量映射** —— `applyDrag(dy)` 只把「本次指针位移 × 行程比例」叠到**当时的真实 `scrollTop`** 上，不再用指针位置反算绝对 `scrollTop`。
-  - **真正的 bug 是绝对位置映射**：指针停在靠上位置时，每次都算出同一个绝对 `scrollTop`。DSH 预置历史后内容变长、滚动锚点把 `scrollTop` 推大，下一帧我们又写回那个小值 → 又落进自动加载区 → 再加载一页 → 无限循环（真机 8,456 → 76,385、281 → 1,798 轮）。增量叠加后基准跟着 DSH 的锚点走，不会被拽回去。
-  - **「拖到顶会自动加载历史」不是插件 bug，是 DSH 的设计**。对照实验：直接拖截图里标红的**官方原生滚动条**到顶部，536 → 741 → 849 → 949 → **1,446 轮**、`scrollHeight` 38,072 → 88,711，同样连续加载；点官方「加载更早」按钮也是 298 → 405 轮、`scrollTop` 20,244 → 25,783 被推大。所以「官方不会」指的是官方能一路拖到顶、不卡住，不是官方不加载。
-  - 之前三版护栏（夹在 `2*clientHeight`、`2*clientHeight+edgeOffset+32`、夹住拇指）全部删除：它们只是把 `scrollTop` 卡在自动加载区外，代价是**永远拖不到顶**（dsh-db-console 行程 2,082 被卡在 1,524，只到 73%），而且并没有消除循环。
-  - 松手不再写回任何值（拖动中每一步都写在真实 `scrollTop` 上）；拇指也不再跟指针走，直接按真实 `scrollTop` 反算，避免内容被预置时「拇指和指针错位」。
-  - 顺带清掉死变量 `dragOffsetY` / `dragRaf` / `dragWantReal` / `dragClamped` / `dragFixedTop` / `dragGuardTop` / `historyGuardTop`。
-- 0.7.0（**再更正，护栏结论也推翻**）：增量映射本身不够，仍需阻止 DSH 的自动加载。真正原因（本机实测）：
-  - 原生滚动条拖动时，按住期间只有 `scroll`、**没有 `scrollend`**（实测 8 个 scroll、0 个 scrollend），走不到 `checkHistory`；松手后才有一次 `scrollend`。所以原生拖到 `scrollTop=0` 时 `scrollHeight` 仍是 7,486、轮次仍是 140，**不加载**。
-  - 我们写 `scrollTop` 会**立刻**产生 `scroll` + `scrollend`（实测 1ms 内），加上 `ChatReading` 的 500ms 抽样（`SCROLL_SAMPLE_INTERVAL_MS`）→ 必然检查 → 一进入「顶部 2 个视口」就 `loadOlder`，内容当场展开。
-  - 用真实 CDP `mouseWheel` 滚到顶部也一样会加载（140 → 298 轮），说明自动加载与输入方式无关，**只要 `confirmHistoryStart()` 为真就会发生**。
-  - 解法（**最终形态**）：拖动期间覆盖 `[data-chat-history].getBoundingClientRect`，把 `bottom` 报成 `-20000` 量级，让 `scroller.top - edge.bottom` 恒为正、`confirmHistoryStart()` 返回 false。元素本身不动（见下面「不能移动元素本身」）。松手后延迟 800ms（> 500ms 抽样周期）再还原，避免还原那一刻 `scrollTop` 还在加载区而被抽样命中。
-  - 手动点「加载更早」不受影响（shield 只挡自动路径）：实测松手后点按钮仍 140 → 298 轮。
-  - `applyDrag` 的行程比例改为**每次 pointermove 现算**（`range/maxTop`），不再用按下时的快照 —— 旧快照在 DSH 预置历史后失真，指针到顶却滚不到顶，表现为「拖到一半卡住，还得再拖一次」。
-  - **不能移动元素本身**：第一版用 `transform: translateY(-20000px)` 把 `[data-chat-history]` 挪出判定范围，结果按钮也一起消失在屏幕外 —— 拖到顶时看不到「加载更早」（官方滚动条拖到顶是一直可见的）。改为只覆盖该节点的 `getBoundingClientRect`，把 `bottom` 报成 `-20000` 量级，元素本身不动、按钮照常显示；还原时 `delete` 掉覆盖的方法。
-- 0.7.0（**定案**）：滚动条拖动最终形态 = **增量映射 + 拖动期间覆盖 `[data-chat-history].getBoundingClientRect` + 松手 800ms 后还原 + 行程比例每次 pointermove 现算**。真机（Web GUI 61010 / dsh-web-shell 140 轮）：
-  - 连续拖到 `scrollTop = 0`，`scrollHeight` 全程 7,486、轮次全程 **140**，按钮 `edgeTop = 92` 可见；
-  - 松手 3 秒后 `patched = false`、仍 0 / 7,486 / 140；
-  - 手动点「加载更早」仍正常 140 → 298；滚轮正常；拖到底 `scrollTop = 6761 = max`；切会话无残留。
-  - **中间试过的三个方案都已废弃**：① 边界锁（拖到端点不再写 `scrollTop`）；② 护栏夹住 `scrollTop`（`2*clientHeight` → `2*clientHeight+edgeOffset+32`）；③ `transform` 移动元素。它们要么拖不到顶，要么把按钮移出屏幕，要么没消除循环。
-- 0.7.0（查找条改版，用户提的四点）：
-  1. **焦点不跟随** —— 原 `scrollIntoView` 会把整条消息拉进视野。改为按 `Range.getBoundingClientRect()` 算 `scrollTop` 并居中；矩形要**延后一帧**读（`requestAnimationFrame`），否则 `recompute` 刚跑完布局未落定，读到的是旧值（实测 target 算出 -249 而实际应为 0）。
-  2. **一行太长** —— 七个控件一行挤成很长一条。改两行：上行搜索框 + 关闭，下行计数 + 上下 + 范围 + 加载更早；面板固定 300px。
-  3. **范围按钮太长** —— 「范围：完整会话」整句塞按钮里。改 `<select>` 下拉，三项。
-  4. **缺「单次展开」** —— 新增第三档 `page`：不预先查宿主日志（`runFind` 里 `scope !== 'full'` 直接 `recompute`），`updateMoreBtn` 只要有查询词就给按钮，点一次 `loadOlder()` 翻一页。
-- 0.7.0（查找条连带修）：**程序化写 `scrollTop` 会触发 DSH 自动加载历史**。查找条滚动到命中时也会踩到（实测查「的」把 99 轮拉到 492 轮）。加 `shieldAutoLoad()`（与滚动条拖动同一手法：覆盖 `[data-chat-history].getBoundingClientRect`，延时 800ms 还原）。
-  - **踩坑**：第一版把 `shieldAutoLoad` 插到了 `installGlobalSearchShortcut`（模块 18）里，而调用点在 `installFindInSession`（模块 20），运行时报 `shieldAutoLoad is not defined`，`try/catch` 把错误吞了，表现为「函数被调用但 `scrollTop` 没变」。**两个模块各自独立闭包，不能跨模块引用。**
+- 0.7.0（滚动条，最终定案；真机验收见 COMPAT）：自绘滚动条拖动 = **增量映射**（`applyDrag(dy)` 只把本次指针位移 × 行程比例叠到当时的真实 `scrollTop`，比例每次 pointermove 现算）+ 拖动期间覆盖 `[data-chat-history].getBoundingClientRect`（`bottom` 报 -20000 量级，让 `confirmHistoryStart()` 返回 false）+ 松手 800ms 后还原（> DSH 500ms 抽样）。原因：原生拖动按住期间只有 `scroll`、没有 `scrollend` → 走不到 `checkHistory`；我们写 `scrollTop` 会立刻产生 `scroll`+`scrollend` → 抽样必然 `loadOlder`。手动点「加载更早」不受影响；「加载更早」用 `visibility` 占位、文案固定。已废弃勿重走：边界锁 / 护栏夹 scrollTop / `transform` 移元素 / 绝对位置映射；「按住指针 DSH 就不加载」不成立（`historyInputHeld` 只喂按钮文案，`checkHistory` 看 `confirmHistoryStart()`）。
+- 0.7.0（搜索面板）：`选会话`多选下拉默认全选；下拉被对话框裁切 → 挂 `document.body` + `position:fixed`（`placePicker`，下方 <150px 向上）；空白会话不进候选（`buildSearchCandidateIds` 读 `blank`，真机 36→32）。
+- 0.7.0（Ctrl+F 查找条）：两行布局、范围下拉三档（`loaded` 已加载 / `page` 单次展开 / `full` 完整会话，默认 full）；`完整会话` 不再整段加载——宿主 `POST /api/ui-tweaks/session-find`（`filterEvents` 返回 total/matches），只给「加载更早」按钮，点一次 `loadOlder()` 一页；计数区固定 88px。定位按 `Range.getBoundingClientRect()` 算 `scrollTop` 居中（矩形延后一帧 rAF 读）；程序化写 `scrollTop` 前调 `shieldAutoLoad()`（同覆盖 getBoundingClientRect，800ms 还原）。`shieldAutoLoad` 与滚动条各自独立闭包，不能跨模块引用（曾在 `installGlobalSearchShortcut` 里引用导致吞错）。已知未解决：完整会话模式闪动 + 总数错误；自绘滚动条到顶后鼠标经过上半区误触发加载更早（都待真机数据）。
 - 0.7.0（更新按钮，当前形态）：**插件页**两枚（「检查更新」「重启」）由 `mountButton` 插在 `[data-plugin-toolbar]` 的「刷新」之前；**对话页**的「重启」注册进官方槽位 `conversation.session.header.utilities`（`id: ui-tweaks-restart`, `order: -20`，右侧按钮组第一个），由 React 渲染在标题栏右侧按钮组最左，不再手插 DOM，也不依赖「费用明细」或 `cm-*` 类。
   - 样式：两处按钮用**同一串官方 Button 类名**——插件页在场时读「刷新」的 className（`<prefix>_button <prefix>_outline <prefix>_sm <page>_addButton`）；对话页冷启动时从 CSSOM 反推同一组（`officialClassFromStyleSheets`：同前缀的 `button / outline / sm` + `_addButton`）。尺寸 / 圆角 / 描边都来自官方 CSS，本插件只补危险色（`--dsw-alias-label-danger`）和焦点环。
   - 文案统一为「重启」（列表页另有「检查更新」）；点击时把被点的按钮记为 `rstBtn`，重启弹窗贴着它定位。
+  - CSSOM 反推要认对样式表：只有 `style[data-path$="PluginManagerPage.module.css"]` 里的 `_addButton` 才是插件页那枚 32px 的尺寸类；`settings-models` 里也有 `jrmgQW_addButton`（36px、白字、带边框），全局乱抓会选中它（真机踩过）。`ensureListCss` 每次都重写 `<style>` 内容（HMR 后旧节点还在，早退会让新规则整段不生效）。
+  - 只用 `#id` 覆盖危险色（`--dsw-alias-label-danger`）与焦点环；尺寸 / 圆角 / 描边全交给官方类名。
 - 0.7.0（再追加，修消失）：**右侧栏打开时滚动条不再消失** —— 官方右侧调宽条在侧栏打开时被压成宽度 0（`left` 还挪到侧栏边界 830），旧 `place()` 因 `hb.width <= 0` 直接 `setHostVisible(false)`。改为按**对话列右缘**算位置：优先 `[data-conversation-content] [data-chat-flow]` 的 `right`，退回 `--dsh-chat-content-width` 公式，再退回调宽条/滚动区右缘；外扩 `COLUMN_INSET = 27`（实测 1112-1085）。真机：侧栏关闭 1098..1112（与旧位置一致），打开 665..679（列右缘 652+13），拖动仍生效（scrollTop 0→1977）。
-- 0.7.0（源码佐证）：「按住指针 DSH 就不会自动加载」的假设**不成立**。DSH 里 `historyInputHeld` 只喂给「加载更早」按钮的文案（`more`/`processing`），`checkHistory()` 的判定是
-  `if (!input.hasMore || (this.historyIntent !== 'manual' && (this.reading.followingTail || !this.viewport.confirmHistoryStart()))) return;`
-  —— **完全不看 `historyInputHeld`**。`onHistoryPointerDown` 挂在 `[data-conversation-scroll]` 上（capture），而自绘滚动条的指针事件发生在 `document.body` 下 shadow DOM 的 track 上，DSH 收不到 `pointerdown`。这也是为什么「让 DSH 以为用户在拖」走不通 —— 但既然自动加载本来就是 DSH 的正常行为，这一点不影响最终方案。
 
 ## 待办
 
@@ -280,6 +249,8 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - [ ] registry 对齐（面板查 npmjs、安装走 `.npmrc` 镜像）；`pluginManager.registries()`。
 - [ ] `pendingBuilds` 的「允许脚本并重试」入口；`removable === false` 的行隐藏或标注。
 - [ ] 窗口记忆「零闪现」需要常驻 watcher（未采纳，待确认）。
+- [ ] Ctrl+F 查找条「完整会话」档：页面闪动 + 命中总数错误（待真机数据定位，Timeline 记在 `tree-e3e72ac0b93dd591`）。
+- [ ] 自绘滚动条拉到顶部后，鼠标经过上半部分误触发加载更早（官方滚动条不会）——待真机数据定位。
 
 ## 发布
 
