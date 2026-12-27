@@ -265,10 +265,9 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
   4. **缺「单次展开」** —— 新增第三档 `page`：不预先查宿主日志（`runFind` 里 `scope !== 'full'` 直接 `recompute`），`updateMoreBtn` 只要有查询词就给按钮，点一次 `loadOlder()` 翻一页。
 - 0.7.0（查找条连带修）：**程序化写 `scrollTop` 会触发 DSH 自动加载历史**。查找条滚动到命中时也会踩到（实测查「的」把 99 轮拉到 492 轮）。加 `shieldAutoLoad()`（与滚动条拖动同一手法：覆盖 `[data-chat-history].getBoundingClientRect`，延时 800ms 还原）。
   - **踩坑**：第一版把 `shieldAutoLoad` 插到了 `installGlobalSearchShortcut`（模块 18）里，而调用点在 `installFindInSession`（模块 20），运行时报 `shieldAutoLoad is not defined`，`try/catch` 把错误吞了，表现为「函数被调用但 `scrollTop` 没变」。**两个模块各自独立闭包，不能跨模块引用。**
-- 0.7.0（插件详情页重启）：`findDetailTabSeat()` 认 `role=tab` 且命中「对话/轨迹/上下文/编队/统计」中至少 3 个的 tablist，作为详情页挂载点；详情页只挂「立即重启」（那里不是插件列表，放「检查更新」会误导）。
-  - **挂载位置踩了三次坑**（用户连续纠正）：① 塞进 `tablist` 本身 → 破坏 tab 等宽、跟着标签滚、垂直对齐跟着走（「歪到哪里去了」）；② 改挂 `tablist` 的父容器 + `margin-left:auto` → 跑到 `headerActions` 最右端（「又跑最右边去了」）；③ **最终**：紧跟官方「费用明细」按钮（`button.cm-stat-header`）之后，用 `insertBefore` 插在它那个 div 的后面，并去掉 `margin-left:auto`。
-  - **尺寸也要对齐**：只改位置不够，按钮比旁边的「费用明细」高（26 vs 22）、`top` 差 2px，看着还是歪。对齐到官方 `.cm-btn`：`height:22px; font-size:11px; line-height:20px; border-radius:6px; padding:0 8px`。实测两者 `top` 都是 14、`h` 都是 22。
-  - **不要按页面类型限制挂载**：`button.cm-stat-header`（「PTC 模式 / 费用明细」那排）在会话视图里也有，用户要的就是挂在那儿；加 `[data-plugin-panel]` 判据会把它整个关掉（用户：「你刚刚搞对了位置，怎么又搞回去了」）。
+- 0.7.0（更新按钮，当前形态）：**插件页**两枚（「检查更新」「重启」）由 `mountButton` 插在 `[data-plugin-toolbar]` 的「刷新」之前；**对话页**的「重启」注册进官方槽位 `conversation.session.header.utilities`（`id: ui-tweaks-restart`, `order: 10`），由 React 渲染在标题栏右侧按钮组（`···` 左侧），不再手插 DOM，也不依赖「费用明细」或 `cm-*` 类。
+  - 样式：两处按钮用**同一串官方 Button 类名**——插件页在场时读「刷新」的 className（`<prefix>_button <prefix>_outline <prefix>_sm <page>_addButton`）；对话页冷启动时从 CSSOM 反推同一组（`officialClassFromStyleSheets`：同前缀的 `button / outline / sm` + `_addButton`）。尺寸 / 圆角 / 描边都来自官方 CSS，本插件只补危险色（`--dsw-alias-label-danger`）和焦点环。
+  - 文案统一为「重启」（列表页另有「检查更新」）；点击时把被点的按钮记为 `rstBtn`，重启弹窗贴着它定位。
 - 0.7.0（再追加，修消失）：**右侧栏打开时滚动条不再消失** —— 官方右侧调宽条在侧栏打开时被压成宽度 0（`left` 还挪到侧栏边界 830），旧 `place()` 因 `hb.width <= 0` 直接 `setHostVisible(false)`。改为按**对话列右缘**算位置：优先 `[data-conversation-content] [data-chat-flow]` 的 `right`，退回 `--dsh-chat-content-width` 公式，再退回调宽条/滚动区右缘；外扩 `COLUMN_INSET = 27`（实测 1112-1085）。真机：侧栏关闭 1098..1112（与旧位置一致），打开 665..679（列右缘 652+13），拖动仍生效（scrollTop 0→1977）。
 - 0.7.0（源码佐证）：「按住指针 DSH 就不会自动加载」的假设**不成立**。DSH 里 `historyInputHeld` 只喂给「加载更早」按钮的文案（`more`/`processing`），`checkHistory()` 的判定是
   `if (!input.hasMore || (this.historyIntent !== 'manual' && (this.reading.followingTail || !this.viewport.confirmHistoryStart()))) return;`
