@@ -79,7 +79,7 @@ const def = row.config;
 
 /* ---- 3. 换成 ptc-ops 身份 ---- */
 def.id = "ptc-ops";
-def.name = "PTC 模式（PTC-OPS）";
+def.name = "PTC 模式（OPS）";
 def.description = "PTC 工具面 + 批量调用指导。";
 def.order = 6;
 

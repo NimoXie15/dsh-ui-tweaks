@@ -35,7 +35,7 @@
 
 ## 模块要点
 
-### PTC 模式（PTC-OPS）预设（host 半区，`features.ptcOpsPreset`）
+### PTC 模式（OPS）预设（host 半区，`features.ptcOpsPreset`）
 
 - 预设的两种存在形式：bundle patch 里的声明行，或插件在运行期调 `ctx.get('agentPresets').register(definition)`（`PresetDefinition = {id, name?, description?, order?, plugins}`）。**两者都随插件生命周期**：bundle 卸载/禁用即消失，运行期注册会随上下文销毁被注销。`ptc-ops` 原先由 dsh-ops 运行期注册，所以插件一停用预设就跟着没。
 - 要"卸载插件后仍在"，只能把声明写进 **profile 的 patch**：`ctx.get('configEditor').insert({ id: 'preset-ptc-ops', name: '@deepseek-ai/dsh-agent-preset', config })`。这一行属于 profile 而非 bundle，卸载本插件也不会消失；`insert` 会等 Loader 重算并确认该行真的启动，失败时把文件回滚——所以 insert 成功本身就是一次可用性验证。
@@ -251,7 +251,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 - 0.4.9：适配 DSH 0.3.0 —— `pluginManager.listBundles` 改为 1 参（`{ names?: string[] } | undefined`），网关按**实参个数**严格校验，原来 0 实参的写法在 0.3.x 上必抛 `expected 1 argument(s), got 0`：表现为「检查更新」直接红字「读取插件清单失败」（`checkNow` 的 catch），而卸载轮询 `bundleStillListed`、超时复查 `recoverAfterUnknown`、装完回读 `attempt` 三处是静默降级。新增 `callListBundles(pm)` 收敛 4 处调用，运行期探测 arity 并缓存，0.2.x / 0.3.x 共存；`engines.dsh` 放宽到 `>=0.2.0-rc.1 <0.4.0`（0.3.0 的 `listPlugins` / `installBundle` / `removeBundle` / `waitForInstall` / `cancelInstall` 实参个数均已核对仍然匹配）。
 
-- 0.5.0：新增预设「PTC 模式（PTC-OPS）」（`id: ptc-ops`，`features.ptcOpsPreset` 默认开）——首次启动用 `configEditor.insert()` 把声明**写进 profile patch**，因此卸载本插件后仍然存在，用户在预设界面可自行删除且不会被写回；定义快照取自本机 0.3.0 内置 ptc 预设 + 一段工具无关的批量调用指导，另存 `profiles/<profile>/ui-tweaks/presets/`。起因：0.3.0 的版本门禁把 dsh-ops 挡下后，本机 62 个会话里有 30 个绑在 `ptc-ops` 上却组不出 agent；dsh-ops 自身也不再兼容，其配置行（`dsh-ops/shell`、`dsh-ops/file`）已从 profile patch 清掉，插件随后卸载。
+- 0.5.0：新增预设「PTC 模式（OPS）」（`id: ptc-ops`，`features.ptcOpsPreset` 默认开）——首次启动用 `configEditor.insert()` 把声明**写进 profile patch**，因此卸载本插件后仍然存在，用户在预设界面可自行删除且不会被写回；定义快照取自本机 0.3.0 内置 ptc 预设 + 一段工具无关的批量调用指导，另存 `profiles/<profile>/ui-tweaks/presets/`。起因：0.3.0 的版本门禁把 dsh-ops 挡下后，本机 62 个会话里有 30 个绑在 `ptc-ops` 上却组不出 agent；dsh-ops 自身也不再兼容，其配置行（`dsh-ops/shell`、`dsh-ops/file`）已从 profile patch 清掉，插件随后卸载。
 - 0.5.1：修 0.5.0 更新流程的两处 bug —— ① 版本门禁读不到「只有 `@deepseek-ai/dsh-*` peer、且范围用 `||` 分支」的声明（`dsh-find-all` 就是这样被放行 → 安装器以 `incompatible-version` 拒绝 → 回滚也被拒 → 包被删）；现在按官方同序取全部 `@deepseek-ai/dsh*` peer 并支持 `||`，且判为不满足时 `enqueue` 直接拒绝、不再先卸载。② 回滚/报错消息的异步续体读的是会被下一项覆盖的 `busyBefore/busyLatest`（把同批 dsh-context 的 `0.95.0` 拼成了 find-all 的版本号）→ 改为 `startOne` 时的不可变快照 `itemBefore/itemLatest`。
 - 0.5.2：更新结果认 `application`：`applied`（0.3.x 多数是热重载）→ 行落 `current`、横幅说「已生效」不催重启；只有 `restart-required` 的才落新状态 `restart`（标签「重启生效」+ 原因）并计入待重启名单。重启弹窗的「已更新 N 个插件…」也只在有待重启项时出现。认不出的 `application` 仍走原来的 `unknown` 路径（不猜、不催重启）。
 - 0.5.3：模块 19 `ime-selection-fix`（`features.imeSelectionFix`，默认开）——选中文字后用中文输入法打字会多吞选区后的字符（Lexical 0.49 contenteditable 的 composition 双重删除）：keydown 229 时先 `execCommand('delete')` 把选区删掉、光标折叠，再让输入法组字。
