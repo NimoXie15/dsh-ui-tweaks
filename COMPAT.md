@@ -44,7 +44,7 @@
 - 桌面 Electron 客户端的原生滚动条拖动**未验**（本轮全部在 Web GUI 61010 上做，用 CDP `Input.dispatchMouseEvent` 驱动）；桌面端如表现不同需按同样步骤复测。
 - 拖动期间屏蔽自动加载用的是覆盖 `[data-chat-history].getBoundingClientRect`，若 DSH 后续版本改读别的属性（如 `offsetTop` / `getClientRects`）会失效，表现为拖到顶又自动加载。
 
-### 2026-12-28 追加：滚动条「松手 / 悬停」触发加载的修正（build `0.7.0-20261228-1256`）
+### 2026-12-28 追加：滚动条「松手 / 悬停」触发加载的排查（build `0.7.0-20261228-1256`；**方向已被用户否决，见下一节**）
 
 环境：Windows / DSH `0.3.0-rc.5` / desktop profile `link:` 自仓库 / DSH Web GUI `http://127.0.0.1:59975`（agent 浏览器，`window.__DSHUIW_BUILD__` 确认 1256）+ CDP `Input.dispatchMouseEvent`。会话 `dsh-db-console`（`scrollHeight` 2,929 / `clientHeight` 723 / `scrollTop` 2,206 = 底部；`hasMore` 为真，边缘按钮 `[data-chat-history]` 在顶部）。
 
@@ -68,6 +68,27 @@
 4. 手动点「加载更早」按钮：`scrollHeight` 9,579 → 14,157，仍正常加载一页。
 
 **未验证**：桌面 Electron 客户端本轮桌面会话锁定，未用真鼠标复测（Web GUI + CDP 真实指针事件与 DSH 源码路径一致）；原生滚动条按住 1.5 秒后松手未等到 `pendingConsumption` 被消费（CDP 驱动原生滚动条时 `pointerup` 行为可能与真实鼠标不同），不影响自绘滚动条的结论。
+
+### 2026-12-28 追加二：拖到顶**不自动加载**（build `0.7.0-20261228-1338`，当前形态）
+
+用户反馈（对 1256）：「滚动条问题你还是没解决啊，你理解问题是什么了吗？」——1256 让自绘滚动条松手立即加载一页，等于把「拖到顶会自动加载更早」做得更快，仍不是用户要的。**用户要的是：拖到顶就停在顶，不自动加载「加载更早」，也不要在之后鼠标经过上部时突然加载；要更早历史时自己点 DSH 的「加载更早」按钮。** 上一节关于「原生松手会自动加载」的对照记录仅作存档，不再作为目标行为。
+
+**修复（build 1338）**
+
+- `shieldHistoryEdge(on)` 的 `off` 分支不再直接还原；松手时调 `settleShieldAfterDrag()`：用**原始 rect**（`edgeOriginalRect`，不受盾影响）按 DSH 的 `confirmHistoryStart` 判据判断当前位置是否仍在顶部加载区（`scroller.top - edge.bottom <= clientHeight * 2`，`inHistoryStartZone()`）。**在区内就保持盾** —— 此后 DSH 的松手检查、500ms 抽样、`ResizeObserver`、任意 `transitionend`（悬停带过渡按钮）触发的 `requestHistoryCheck()` 都因 `confirmHistoryStart()` 返回 false 而不会 `loadOlder`。离开顶部区（`onDocScroll`，且不在拖动中）、在对话内容上滚轮（`onDocWheel`，仅作用于 `sp` 内的事件，排除我们的滚动条宿主）、切会话或宿主移除（`ensure`）时立即还原。`ensure()` 每 700ms 调 `maintainShield()`：React 换掉 `[data-chat-history]` 节点时把盾挪到新节点；若位置已出区则清盾。手点 DSH「加载更早」走 `loadEarlier → historyIntent="manual"`，`checkHistory()` 跳过 `confirmHistoryStart()`，不还原也能正常加载；加载后滚动锚点把 `scrollTop` 推离顶部区，`onDocScroll` 随即将盾还原。
+- 删掉 1256 的 `notifyHistoryRelease()`（补发 scrollend）。`blockHoverTransitionEnd`、800ms 延迟、TEMP-DIAG 均已在上一轮删除，本轮保持删除。
+
+**修后验证（build 1338，Web GUI 59975，`dsh-db-console`，`scrollHeight` 初始 2,929 / `clientHeight` 723 / 底部 `scrollTop` 2,206）**
+
+1. 自绘滚动条拖到 `scrollTop=0` 松手：`[data-chat-history]` 的 `getBoundingClientRect` 覆盖仍在（own property `patched=true`，`edge.top` 读数 -19,906）；松手后 2 秒内 `scrollHeight` 始终 2,929、`scrollTop` 0、状态 `idle`，**不再在松手时加载**。
+2. 接着把鼠标依次移到 3 个带 0.1s `color` 过渡的官方按钮（`BUTTON.hE4tRW_root` @ 600/700/800,420）并各停留 450ms，再等 1.2 秒：`scrollHeight` 仍 2,929、`scrollTop` 0、状态 `idle`，**悬停不再触发加载**。
+3. 保持上述状态，用真实鼠标点击 DSH 顶部「加载更早」按钮（按钮 rect 716.5..812.5 × 94..120）：+0ms `idle→loading`；+120ms `scrollHeight` 2,929 → 6,368、`scrollTop` 0 → 3,439、状态 `idle`；+400ms `patched=false`（已离开顶部区自动还原盾）。手动加载正常。
+4. 重新加载页面回到 2,206；把自绘滚动条拖到 `scrollTop=600`（顶部区内）松手：+600ms 仍 600 / 2,929 / `patched=true`；鼠标移到带过渡按钮并停留 700ms 仍 600 / 2,929 / `idle`（悬停不加载）；随后在对话内容区 (600,300) 用 `Input.dispatchMouseEvent(type=mouseWheel, deltaY=-300)` 滚轮：+100ms `scrollTop` 3,739、`scrollHeight` 6,368、状态 `idle`、`patched=false` —— 滚轮立即还原盾并走 DSH 自己的自动加载，正常生效。
+
+**同轮：Ctrl+F 查找条去掉「加载更早」按钮与范围档（build 1338）**
+
+- 用户质问截图里查找条下行的「加载更早」按钮：「你这加载更早的按钮何意味？什么时候让你加了？」——该按钮是之前「单次加载」档带的 `moreBtn`（`loadOnePage()` 的入口），并非 DSH 的功能，用户从未要求。整块删除：范围下拉 `scopeSel`、`loaded/page` 两档状态、localStorage `dshuiw-find-scope` 读写、`sessions` 服务注入、`loadOnePage()`、`updateMoreBtn()`、`updateScopeLabel()`、加载态/失败态文案与样式；查找条现在只有：上行搜索框 + ✕，下行计数 + ▲ + ▼，只搜当前已加载 DOM。
+- 验证（build 1338，同页面）：CDP `Input.dispatchKeyEvent` Ctrl+F 打开 → `.dshuiw-fb` 存在，按钮仅 `["✕","▲","▼"]`，`selects=[]`，两行子元素数 `[2,3]`，宽 300 / 高 68.19；`Input.insertText("条")` 后计数 `1 / 1`、`CSS.highlights` 的 `dshuiw-find` 与 `dshuiw-find-active` 都存在；点击 ▲/▼ 正常（单命中保持 1/1）；Esc 后查找条消失（`b` 不存在）。源码扫描：`installFindInSession` 内已无 `moreBtn/scopeSel/loadOnePage/loadError/loadFailed/loadSeq/addedCount/...` 引用。
 
 ## 0.3.0-rc.5 × 0.6.0 · 2026-12-25
 

@@ -184,15 +184,15 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 ### 当前会话查找 Ctrl+F（模块 20，`features.inConversationFind`，v0.7.0）
 
 - 注册方式：`installFindInSession(rootCtx)`；在 `document` capture `keydown` 上自己拦截 Ctrl/Cmd+F（`!alt/!shift/!composing`，且当前存在可见 `[data-conversation-content][data-conversation-session]`，且 `.dshuiw-sr-mask`/`.dshuiw-mask` 不存在；`preventDefault + stopImmediatePropagation`）。Esc 在 document capture 统一关（焦点不在输入框也有效）。`onDispose` 去掉 keydown、关条、清高亮、删 `<style id="dshuiw-find-css">`。
-- 当前会话 id：读可见对话根元素的官方 data 属性 `data-conversation-session`（不读 localStorage）。`sessions` 服务通过 `rootCtx.inject(["sessions"], …)` 拿；`sessions.binding(id).session.loadOlder()` 可用。
-- 状态/两档：`loaded`（已加载）/ `page`（单次加载，默认）；`lastFindScope` 只在本次页面内存记住；localStorage 旧值 `full` 读到时落回 `page`。`recompute` 只做 DOM 侧（收集命中/高亮/计数），不触发加载；`runFind` 重算并定位第一处。`page` 档点「上一个」或「加载更早」→ `loadOnePage()`：`sess.loadOlder()` **只加载一页**，等 `scrollHeight` 变高（最多 20 帧）后 recompute，落在新页里最靠近原来那处（n/n+5）。
-- 查找条布局稳定：计数区固定 88px 宽（`0 / 0`、`1 / 23`、`无结果`、`加载中…` 之间切换不推挤按钮）；「加载更早」按钮文案固定、用 `visibility` 而不是 `hidden` 控制显隐（始终占位），细节只放 `title`。
-- 计数口径：两档均按当前 DOM 计数（`X / N`，`单次加载`档标注「已加载」）；上限 1000 个命中（超出显示 `+`）。
+- 当前会话 id：读可见对话根元素的官方 data 属性 `data-conversation-session`（不读 localStorage），只用于切会话时自动关闭查找条。**不再注入 `sessions` 服务、不调用 `loadOlder`/`loadThrough`。**
+- 状态：只有一种模式 —— 搜当前已加载的 DOM 内容。`recompute` 只做 DOM 侧（收集命中/高亮/计数），`runFind` 重算并定位第一处，`moveMatch` 循环切换；没有范围档位、没有 `loadOnePage`、不触发加载。
+- 查找条布局：两行，上行搜索框 + 关闭，下行计数（flex 占满、超长省略）+ ▲ + ▼。**没有范围下拉，也没有「加载更早」按钮**（用户明确不要）。
+- 计数口径：按当前 DOM 计数（`X / N`、`无结果`）；上限 1000 个命中（超出显示 `+`）。
 - DOM 查找：对 `[data-conversation-content]` 做 TreeWalker(SHOW_TEXT)，跳过 `script/style/noscript/textarea/select/button/[role=button]/[aria-hidden=true]/.katex-mathml/.sr-only/[data-find-skip]` 的文本节点；字面转义、`giu`（大小写不敏感）；比较文本长度做廉价预筛；**不调用 getClientRects()**（每个文本节点一次布局查询，大会话里几万次强制布局 → 卡顿）。高亮：CSS Custom Highlight API，两层 `dshuiw-find`/`dshuiw-find-active`，`paintMatches` 用 `highlightKey()` 缓存（命中数 + 首尾位置 + active 没变就跳过重建）；`MutationObserver` 只监听 `childList`（不监听 characterData），400ms 去抖后 recompute；input 200ms 防抖；Enter/Shift+Enter/▲/▼ 循环切换。
 - 定位：按 `Range.getBoundingClientRect()` 算 `scrollTop` 居中；`scrollStep` 等布局稳定、舒适区（上下各留 40px）内不滚、只纠偏最多 2 次；程序化写 `scrollTop` 前调 `shieldAutoLoad(true/false)`（临时覆盖 `[data-chat-history].getBoundingClientRect` 800ms，避开 DSH 500ms 抽样）。`shieldAutoLoad` 与滚动条各自独立闭包，不能跨模块引用。
-- 只读依赖 / 降级：`sessions.binding(id).session.loadOlder()`、`[data-conversation-content][data-conversation-session]`。缺服务 → `loadFailed` 计数区显示「加载失败」；切会话自动关闭条；不改其它模块。
-- 已知限制：`单次加载` 点一次只加载一页，命中很多且分布很散时要多次点击；不提供取消；搜的是加载后的**渲染文本**，不是保存原文（Markdown 标记、被折叠隐藏的思考/工具/部分内容不会按原文搜到/高亮）；不搜侧栏设置；上限 1000 命中；浏览器不支持 CSS Highlights 时无高亮；只对当前可见 `main` 对话容器。
-- **已移除**：「完整会话」档及整套宿主查询链路（`POST /api/ui-tweaks/session-find`、`lib/search.js` 的 `findInSession`、`loadThrough`、`waitForFullSettle`、`holdFollowing`/`releaseFollowing`、`fullNavToken`、宿主总数显示）已整体删除，去掉的原因：页面闪动 + 总数 + 查询后卡顿长期未稳定；重新设计列入待办。
+- 只读依赖：只有 `[data-conversation-content][data-conversation-session]`；切会话自动关闭条；不改其它模块。
+- 已知限制：只搜当前已加载内容，**不搜更早的历史**（用户要求查找条不加载历史、不要「加载更早」按钮）；搜的是加载后的**渲染文本**，不是保存原文（Markdown 标记、被折叠隐藏的思考/工具/部分内容不会按原文搜到/高亮）；不搜侧栏设置；上限 1000 命中；浏览器不支持 CSS Highlights 时无高亮；只对当前可见 `main` 对话容器。
+- **已移除（2026-12-28）**：①「完整会话」档及整套宿主查询链路（`POST /api/ui-tweaks/session-find`、`lib/search.js` 的 `findInSession`、`loadThrough`、`waitForFullSettle`、`holdFollowing`/`releaseFollowing`、`fullNavToken`、宿主总数显示）；②「单次加载」档、范围下拉、`loadOnePage`、查找条的「加载更早」按钮及 `sessions` 注入 —— 用户明确问「加载更早的按钮何意味？什么时候让你加了？」，查找条现在只搜已加载内容。
 ## 验证手法
 
 1. 求值 `sr.innerHTML` 里那段 `<style>`，用真实 CSS + 手写 markup 在无头 Edge 里量间距；
@@ -237,9 +237,9 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 0.5.7：桌面端重启改为 `app` 模式（模块 7）：host 起 detached 助手 `lib/restart-helper.cjs`，助手杀 Electron 主进程（按 PID，不 `/T`）→ 等 host 退 → 按镜像名清残留 → 用去掉 `ELECTRON_RUN_AS_NODE` 的干净环境重新拉起原 exe；不再走官方的「应用无法启动或已意外停止」对话框。助手起不来退回旧 `shell` 流程。客户端加 `app` 的确认/进行中文案。**用户真机确认（2026-12-20）通过**：重启后应用自动回来。
 - 0.6.0：模块 18 改自研内置全文会话搜索：新增 `lib/search.js` + host `POST /api/ui-tweaks/search` + 客户端 `dshuiw-sr-*` 面板；Ctrl+Shift+F 打开自己的面板，不再依赖/调用 `@ryuu-64/dsh-find-all`；只走官方 `sessionQuery` 的 `listSessions`/`readTitle`/`filterEvents`。规则与验收记录见 `COMPAT.md`。
 - 0.7.0：① 模块 18 加「选会话」多选下拉（默认全选、全选/清空/取消、改范围清旧结果并提示重搜、0 选拦截）；host 新增 `GET /api/ui-tweaks/search-sessions`、搜索请求支持 `sessionIds` 白名单、body 上限 256KB。② 新增模块 20 `find-in-session`：Ctrl+F 当前会话查找条，`完整会话` 用官方 client `sessions.binding().session.loadThrough(1)` 加载历史后做渲染文本查找（默认），`已加载` 不加载；高亮、上下条、计数、Esc。③ `features.inConversationFind` 新开关（默认开）。
-- 0.7.0（滚动条，最终定案；真机验收见 COMPAT）：自绘滚动条拖动 = **增量映射**（`applyDrag(dy)` 只把本次指针位移 × 行程比例叠到当时的真实 `scrollTop`，比例每次 pointermove 现算）+ 拖动期间覆盖 `[data-chat-history].getBoundingClientRect`（`bottom` 报 -20000 量级，让 `confirmHistoryStart()` 返回 false），**松手立即还原并补发一次 `scrollend`**（`notifyHistoryRelease()`，走 DSH `onScrollEnd → events.history() → requestHistoryCheck()`，与原生滚动条松手同路径：落在顶部加载区就自动加载一页，否则不加载）。原因：我们写 `scrollTop` 会立刻产生 `scroll`+`scrollend`（原生拖动按住期间没有 `scrollend`），不加盾会拇指还没到顶就 `loadOlder`、锚点把 `scrollTop` 推走（「拖到一半卡住」）。手动点「加载更早」不受影响；「加载更早」用 `visibility` 占位、文案固定。已废弃勿重走：边界锁 / 护栏夹 scrollTop / `transform` 移元素 / 绝对位置映射 / 松手延迟 800ms 还原 / 拦 `transitionend`（实测拇指 hover 的过渡事件只在 shadowRoot 内、到不了 document；用户看到的「悬停触发加载」其实是 DSH 自己带过渡按钮的 `transitionend` 被 document 捕获段 `onHistoryRelease` 当成一次历史检查，延迟还原让松手那次检查落空才把它变成了加载时机）；「按住指针 DSH 就不加载」不成立（`historyInputHeld` 只喂按钮文案，`checkHistory` 看 `confirmHistoryStart()`）。
+- 0.7.0（滚动条，当前形态；真机验收见 COMPAT）：自绘滚动条拖动 = **增量映射**（`applyDrag(dy)` 只把本次指针位移 × 行程比例叠到当时的真实 `scrollTop`，比例每次 pointermove 现算）+ 拖动期间覆盖 `[data-chat-history].getBoundingClientRect`（`bottom` 报 -20000 量级，让 `confirmHistoryStart()` 返回 false）；**松手后若仍停在 DSH 的顶部加载区（`inHistoryStartZone()`：`scroller.top - edge.bottom <= clientHeight * 2`，用原始 rect 算）就继续屏蔽**（`settleShieldAfterDrag()`）—— 拖到顶就停在顶、**不自动加载**，之后鼠标悬停 DSH 自己带过渡的按钮（DSH 把 `onHistoryRelease` 挂在 document 捕获段、不校验 target，任何 `transitionend` 都会触发 `requestHistoryCheck()`）也不会误加载。离开顶部区（`onDocScroll` 检测）、在对话内容上滚轮（`onDocWheel` 立即还原，交还 DSH 自己的滚轮自动加载）、切会话或宿主移除时立即还原；手点 DSH「加载更早」走 manual 路径不查 `confirmHistoryStart()`，仍正常一页页加载。原因：我们写 `scrollTop` 会立刻产生 `scroll`+`scrollend`，不加盾拇指还没到顶就 `loadOlder`、锚点把 `scrollTop` 推走（「拖到一半卡住」）。已废弃勿重走：边界锁 / 护栏夹 scrollTop / `transform` 移元素 / 绝对位置映射 / 松手延迟 800ms 还原 / 拦 `transitionend`（实测拇指 hover 的过渡事件只在 shadowRoot 内、到不了 document）/ 松手补发 `scrollend` 让 DSH 立刻加载（1256 曾这么做，用户反馈仍不对）；「按住指针 DSH 就不加载」不成立（`historyInputHeld` 只喂按钮文案，`checkHistory` 看 `confirmHistoryStart()`）。
 - 0.7.0（搜索面板）：`选会话`多选下拉默认全选；下拉被对话框裁切 → 挂 `document.body` + `position:fixed`（`placePicker`，下方 <150px 向上）；空白会话不进候选（`buildSearchCandidateIds` 读 `blank`，真机 36→32）。
-- 0.7.0（Ctrl+F 查找条，当前形态）：两行布局、范围下拉两档（`loaded` 已加载 / `page` 单次加载，默认 page）；「单次加载」只给「加载更早」按钮，点一次 `loadOlder()` 一页；计数区固定 88px。定位按 `Range.getBoundingClientRect()` 算 `scrollTop` 居中；程序化写 `scrollTop` 前调 `shieldAutoLoad()`。`shieldAutoLoad` 与滚动条各自独立闭包，不能跨模块引用。**「完整会话」档（宿主查日志 + loadThrough + 总数 + session-find 路由 + findInSession）已整体移除**（用户要求，见待办）。
+- 0.7.0（Ctrl+F 查找条，当前形态）：两行布局（上行搜索框 + 关闭，下行计数 + ▲ + ▼），**只搜当前已加载 DOM 内容**；没有范围下拉、没有「加载更早」按钮、不注入 `sessions` 服务、不加载历史。定位按 `Range.getBoundingClientRect()` 算 `scrollTop` 居中；程序化写 `scrollTop` 前调 `shieldAutoLoad()`。`shieldAutoLoad` 与滚动条各自独立闭包，不能跨模块引用。**「完整会话」档（宿主查日志 + loadThrough + 总数 + session-find 路由 + findInSession）与「单次加载」档（范围下拉 / loadOnePage / 加载更早按钮）均已整体移除**（2026-12-28 用户要求）。
 - 0.7.0（更新按钮，当前形态）：**插件页**两枚（「检查更新」「重启」）由 `mountButton` 插在 `[data-plugin-toolbar]` 的「刷新」之前；**对话页**的「重启」注册进官方槽位 `conversation.session.header.utilities`（`id: ui-tweaks-restart`, `order: -20`，右侧按钮组第一个），由 React 渲染在标题栏右侧按钮组最左，不再手插 DOM，也不依赖「费用明细」或 `cm-*` 类。
   - 样式：两处按钮用**同一串官方 Button 类名**——插件页在场时读「刷新」的 className（`<prefix>_button <prefix>_outline <prefix>_sm <page>_addButton`）；对话页冷启动时从 CSSOM 反推同一组（`officialClassFromStyleSheets`：同前缀的 `button / outline / sm` + `_addButton`）。尺寸 / 圆角 / 描边都来自官方 CSS，本插件只补危险色（`--dsw-alias-label-danger`）和焦点环。
   - 文案统一为「重启」（列表页另有「检查更新」）；点击时把被点的按钮记为 `rstBtn`，重启弹窗贴着它定位。
@@ -255,7 +255,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - [ ] `pendingBuilds` 的「允许脚本并重试」入口；`removable === false` 的行隐藏或标注。
 - [ ] 窗口记忆「零闪现」需要常驻 watcher（未采纳，待确认）。
 - [ ] 「完整会话」搜索档（已整体移除）待重新设计：要的是「宿主查全部命中 + 客户端只 loadThrough 到最早命中处并定位」；之前长期卡在闪动/总数/卡顿，重新实现前先设计好加载与定位的时序（不要边加载边定位）、取消机制，以及大历史下的性能预算。
-- [x] 自绘滚动条拉到顶部后，鼠标经过上半部分误触发加载更早 —— 已修（2026-12-28，build `0.7.0-20261228-1256`）：松手立即还原盾并补发 `scrollend`，让 DSH 按原生滚动条松手的路径检查一次；删掉无效的 `transitionend` 拦截与 800ms 延迟。Web GUI 真机验证见 COMPAT。
+- [x] 自绘滚动条拉到顶部后，鼠标经过上半部分误触发加载更早 —— 已修（2026-12-28，build `0.7.0-20261228-1338`）：盾在松手后**保持**到离开顶部加载区/滚轮/手动加载；拖到顶停住不自动加载，悬停不再触发；手点「加载更早」和滚轮仍正常。Web GUI 真机验证见 COMPAT。
 
 ## 发布
 
