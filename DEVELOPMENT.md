@@ -65,6 +65,10 @@
 - **两步前先验来源**：`preflight-source` 查 registry 目标版本存在且 tarball 可下载（`Range: bytes=0-0`），失败**不卸载**，落「更新失败」+ 悬停技术原因；host 未重启时按「无法预检」放行。
 - **自更新只走 CLI**：`removeBundle` 在 HMR 下会先卸载本插件，后续步骤永远跑不到 → `enqueue`/`startOne` 对 SELF 短路，标「手动更新」并给一条 CLI 命令。
 - **看门狗按进度判活**：订阅 `plugin-manager/install-*` 心跳，无输出 90s 只提示「仍在运行」，单项 15 分钟才判超时；`releaseBusy()` 要求底层链收尾 + 终态已判定。取消只作用于目标项，排队项继续。
+- **兜底查版本对齐 pnpm 的源（2026-12-28）**：`fetchLatestFromHost` 拿不到时，`fetchLatestFromRegistry` 不再写死 `https://registry.npmjs.org/`，改为先调 `pluginManager.registries()`（返回 `{registry, fallbackRegistries, resolved}`，`resolved` 是 `pnpm config get registry` 的输出），按官方 `registryPlan` 的顺序归一化去重成候选列表（缓存 60s），再**依次尝试**每个源；404 / 网络错 / 超时 / 返回体无 version 都换下一个（官方行为：一个源不响应时，配置在它后面的源当重试）。全部试完：有最后错误抛它（带源信息），否则抛 `notFound`（本地直装 / 未发布）。拿不到 `registries()` 时退回 npmjs。
+  - 真机依据：同一包 `@ryuu-64/dsh-find-all` 的 `/latest`，`registry.npmjs.org` → HTTP 200 `0.1.26`，`registry.npmmirror.com` → **404** —— 镜像不总是 npmjs 的完整副本，写死 npmjs 在配镜像的环境里会漏判。
+  - 面板实测（build `0.7.0-20261228-1449`）：所有行都有终态、无「正在比对」卡住；3 个本地包（`@nimoxie/*`）正确显示「本地链接」——这条路径必须走完新兜底（各源 404 → notFound）才会出现，证明换源逻辑真跑通。
+  - 换源分支目前只在单测覆盖（本机 profile 未配镜像，`registries()` 只返回 npmjs）。
 - **registry / host 请求必须有超时**（`/latest` 12s、来源名单 8s）：串行比对里一个挂起请求会让全部行停在「正在比对」。
 - 豁免表写 YAML 必须经 `yamlScalar()`（scoped 包名裸写会让整个 `pnpm-workspace.yaml` 解析失败）。
 - **版本门禁**：取法与官方判定同序 —— `dsh.engines.dsh` → 顶层 `engines.dsh`（有任何一个就只看它）→ 否则 `peerDependencies` 里**所有** `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 都要满足。`meetsDsh()` 支持 `||` 分支（任一分支的 AND 子句全满足即通过），无法解析返回 `null`（不拦）；文案由 `dshRequirementText()` 生成。目标版本判为不满足 → 行状态 `dsh`，`enqueue` 直接拒绝、**连卸载都不做**（0.3.0 上 find-all 曾因旧门禁读不到这类 peer 被卸了却装不回来）。
@@ -256,8 +260,8 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 - [ ] 入口按钮常驻侧栏 `sidebar.footer.action`（有更新时加角标）。
 - [ ] i18n（`ctx.locale.register`）。
-- [ ] registry 对齐（面板查 npmjs、安装走 `.npmrc` 镜像）；`pluginManager.registries()`。
-- [ ] `pendingBuilds` 的「允许脚本并重试」入口；`removable === false` 的行隐藏或标注。
+- [x] registry 对齐 —— 已做（提交 `56b7558`，build `0.7.0-20261228-1449`）：兜底查版本改按 `pluginManager.registries()` 的源列表依次尝试，不再写死 npmjs。
+- ~~`pendingBuilds` 的「允许脚本并重试」入口~~ —— 用户判定「多余的不必做」（2026-12-28）；撞上构建脚本拦截时按现有提示去官方插件页授权。
 - [ ] 窗口记忆「零闪现」需要常驻 watcher（未采纳，待确认）。
 - [ ] 「完整会话」搜索档（已整体移除）待重新设计：要的是「宿主查全部命中 + 客户端只 loadThrough 到最早命中处并定位」；之前长期卡在闪动/总数/卡顿，重新实现前先设计好加载与定位的时序（不要边加载边定位）、取消机制，以及大历史下的性能预算。
 - [x] 自绘滚动条拉到顶部后，鼠标经过上半部分误触发加载更早 —— 已修（2026-12-28，build `0.7.0-20261228-1351`，滚动条逻辑自 1338 起未变）：盾在松手后**保持**到离开顶部加载区/滚轮/手动加载；拖到顶停住不自动加载，悬停不再触发；手点「加载更早」和滚轮仍正常。Web GUI 真机验证见 COMPAT。

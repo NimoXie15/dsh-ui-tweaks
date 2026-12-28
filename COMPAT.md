@@ -114,6 +114,22 @@
 
 **未验证**：桌面 Electron 真机（桌面会话锁定）；Web GUI + CDP 真实指针/滚轮事件验收。
 
+### 2026-12-28 追加五：兜底查版本对齐 pnpm 的源（build `0.7.0-20261228-1449`）
+
+**问题**：更新面板查版本时，宿主 `listVersions` 拿不到就退回浏览器直连 `https://registry.npmjs.org/<包>/latest`（写死）。profile 配了 npm 镜像时，官方插件页走镜像、我们只问 npmjs，两边答案可能不同。
+
+**真机依据**：同一包 `@ryuu-64/dsh-find-all` 的 `/latest`，在 Web GUI 里实测 `registry.npmjs.org` → HTTP 200 `version=0.1.26`，`registry.npmmirror.com` → **HTTP 404**。镜像不总是 npmjs 的完整副本，写死 npmjs 会漏判。
+
+**修复**：新增 `resolveRegistries()` —— 调 `pluginManager.registries()`（返回 `{registry, fallbackRegistries, resolved}`），按官方 `registryPlan` 顺序归一化去重成候选源（缓存 60s），拿不到该接口时退回 npmjs；`fetchLatestFromRegistry()` 改为按列表**依次尝试**，404 / 网络错 / 超时 / 返回体无 version 都换下一个源（官方行为：一个源不响应时，配置在它后面的源当重试）；全部试完才判定（有最后错误抛它并带源，否则 `notFound` = 本地直装 / 未发布）。
+
+**验证（build 1449，Web GUI 59975）**
+
+1. 抽离逻辑单测 9 例：单源命中、首源 404 换源命中、首源网络错换源命中、首源超时换源命中、全 404 → `notFound`、404+500 → 抛 `HTTP 500（源）`、超时+500 → 抛最后错误、返回体无 version 换源、scoped 包路径 —— 8 例通过；scoped 那条为测试脚本期望写错，已用真实 registry 验证两种编码都 200。`normalizeRegistryUrl` 9/9 通过。
+2. 面板实测：点「检查更新」后所有行都有终态、无「正在比对」卡住；3 个本地包（`@nimoxie/*`）显示「本地链接」（必须走完各源 404 → `notFound` 才会出现，证明换源逻辑真跑通）；`@ryuu-64/dsh-find-all` 0.1.23 → 0.1.26（版本不符，门禁拦）；其余 npm 包「已是最新」。
+3. `node --check lib/client.js` 通过。
+
+**未验证**：本机 profile 未配镜像，`registries()` 只返回 npmjs，「多源依次尝试」的换源分支只在单测覆盖；桌面 Electron 真机未验（桌面会话锁定）。
+
 ## 0.3.0-rc.5 × 0.6.0 · 2026-12-25
 
 环境：Windows，DSH `0.3.0-rc.5`（运行时 `Runtime.getVersion` 与 app.asar 包版本一致），desktop profile（本插件 `link:` 自仓库），通过 DSH Web GUI 在 Chromium（agent 浏览器）里验收。桌面 Electron 客户端的窗口本轮没有单独点测。
