@@ -186,6 +186,25 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 验证：离线 `dsh-070-search-test.cjs` 13 条（候选过滤/批量标题/兜底/错误/白名单/空数组/未知 id/兼容无 sessionIds）。真机 UI 用 fetch 打桩（运行中的 host 尚未重载新路由）验过：默认全选 2/2、取消 →「已选 1 / 2」、搜索请求带 `sessionIds:["session-aaa"]`、全选切换清结果并提示、清空后不发请求提示至少要选一个。**真实 `/search-sessions` 路由与真实 sessionIds 过滤待 DSH 重启后验收**。
 - 真机（0.7.0，重启后真实路由）：`/api/ui-tweaks/search-sessions` 返回 36 个候选（32 个有标题，未命名的显示「（未命名会话）」）；面板默认「会话：全部（36）」、下拉 36 项全勾；取消 1 个 → 「已选 35 / 36」，搜索状态显示「已扫描 7 / 35 个会话」（`total` 随选择变化）；全选/清空切换会清掉旧结果并提示「会话范围已改，按 Enter 重新搜索。」；0 选时提示「请至少选择一个会话」且不发请求。下拉位置：`document.body` 下 `position:fixed`，实测 rect 202→492（290px 高、654 宽、36 项）完整可见，不再被对话框裁切；提交搜索时自动收起。
 
+### i18n（2026-12-28，已完成）
+
+- **接入方式**：DSH 官方 `ctx.locale` 服务。`ctx.inject(["locale"], scope => ...)` 拿服务（`scope.locale` 直接是 LocaleRuntime 实例，无包装）；`locale.register("uiTweaks", DICT)` 注册词典；`locale.bind("uiTweaks")` 得到 `t()`。
+- **API 硬约束（读 `@deepseek-ai/dsh-client-locale` 源码实证）**：
+  - 词典 key 是**扁平 dotted string**，**不支持嵌套对象**（`lookup` 一次直取 `dict[locale][key]`）。
+  - 插值**只支持 `{name}` 占位符**（正则 `/\{(\w+)\}/g`），不支持 `t("x", name)` 单参形式。
+  - 缺 key 回退链：**当前语言 → en → key 字符串本身**。**zh 不兜底**，所以 zh 必须自己注册完整。
+  - 语言列表内建只有 zh / en；用户切语言走 `locale.setLocale` → `publish` → `emit("locale/change")` + 通知 `subscribe`。
+- **包装函数 `tr(key, fallback, params)`**：T（bind 结果）未就绪、或返回 key 本身时，返回 fallback（调用方传原中文串）。**所以 locale 服务缺失时界面完全不变**。
+- **词典内联**：`var DICT = { zh: {...}, en: {...} }` 直接写在 `lib/client.js` 里。原因：本插件无构建步骤、靠 `window.__ModuleLoader__` 装载，`require("./locale/zh.json")` 不可靠。
+- **语言切换重画**：命令式 DOM 面板不会像 React 那样自动重渲染，所以需要 `locale.subscribe` → 遍历 `localeRerenderers` 手动重画。已注册的模块：Ctrl+F 查找条、路径选择器（打开时注册、关闭时 splice 移除）。配置面板每次打开重新渲染，无需注册。
+- **体积代价（实测）**：`lib/client.js` 463,362 → 523,900 字节（+13.06%），gzip 142,860 → 160,289（+12.20%），npm packed 256,478 字节。DICT 占文件 7.03%（293 key / 36,851 字节）。
+- **未翻译（有意）**：`console.warn` / `console.error` / `presetWarn` / 诊断日志 / `]` 前缀的 fork-order 输出 —— 不面向用户。
+- **踩过的坑（勿重犯）**：
+  1. **批量替换会污染 DICT**：如果某个中文字符串恰好也是 DICT 里某个条目的值（如 `"插件更新检查"`），批量替换会把 DICT 的值改成 `tr(...)` 调用。**替换时必须先算好 DICT 区间并跳过它。**
+  2. **HTML 模板字符串会被破坏**：`title="..."><span>手动更新</span>` 这种模板片段不能用 `tr()` 包裹整个片段，要改成 `"<span>" + tr("key", "手动更新") + "</span>"`。
+  3. **同一 key 不能有两个不同 fallback**：`tr("x", "A")` 与 `tr("x", "B")` 会导致 fallback 校验失败，必须拆成两个 key（如 `m3.title` / `m3.titleShort`）。
+  4. **行尾必须是 LF**：用 `git show` 取回文件时可能变成 CRLF，导致基于 `\n` 的正则匹配失败。
+
 ### 当前会话查找 Ctrl+F（模块 20，`features.inConversationFind`，v0.7.0）
 
 - 注册方式：`installFindInSession(rootCtx)`；在 `document` capture `keydown` 上自己拦截 Ctrl/Cmd+F（`!alt/!shift/!composing`，且当前存在可见 `[data-conversation-content][data-conversation-session]`，且 `.dshuiw-sr-mask`/`.dshuiw-mask` 不存在；`preventDefault + stopImmediatePropagation`）。Esc 在 document capture 统一关（焦点不在输入框也有效）。`onDispose` 去掉 keydown、关条、清高亮、删 `<style id="dshuiw-find-css">`。
@@ -260,7 +279,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 ## 待办
 
 - [ ] 入口按钮常驻侧栏 `sidebar.footer.action`（有更新时加角标）。
-- [ ] i18n（`ctx.locale.register`）—— **进行中**（2026-12-28 开始）：中英为主，其余语言缺的回落中文。这是对外发布的包，英文界面里全是中文属于应修的缺陷。
+- [x] i18n —— **已完成**（2026-12-28）：中英双语，覆盖全部用户可见界面（模块 3/5/5b/14/15/16/18/20），DICT 293 个 key。未翻译的只有 console 与诊断日志（不面向用户）。详见下方「i18n」小节。
 - [x] registry 对齐 —— 已做（提交 `56b7558`，build `0.7.0-20261228-1449`）：兜底查版本改按 `pluginManager.registries()` 的源列表依次尝试，不再写死 npmjs。
 - ~~`pendingBuilds` 的「允许脚本并重试」入口~~ —— 用户判定「多余的不必做」（2026-12-28）；撞上构建脚本拦截时按现有提示去官方插件页授权。
 - [x] 窗口记忆「零闪现」—— **不做**（2026-12-28）：该方案需要新增一个常驻后台 watcher 进程，对一个**公开发布**的 npm 包（`@nimoxie/dsh-ui-tweaks`，已发布 34 个版本、MIT）不可接受 —— 常驻、隐藏、写盘、要求用户给安全软件加白名单，行为模式与木马无异。保持现状：位置与大小会记住并在下次启动恢复，代价只是启动时有一次位置跳变。

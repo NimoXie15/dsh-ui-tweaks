@@ -130,6 +130,35 @@
 
 **未验证**：本机 profile 未配镜像，`registries()` 只返回 npmjs，「多源依次尝试」的换源分支只在单测覆盖；桌面 Electron 真机未验（桌面会话锁定）。
 
+### 2026-12-28 追加六：i18n 完成（build `0.7.0-20261228-1758`）
+
+**范围**：接入 DSH 官方 locale 服务，中英双语。覆盖模块 3（更新检查面板）、5（改动卡）、5b（适配层）、14（detail-order）、15（配置面板）、16（路径选择器）、18（全局搜索面板）、20（Ctrl+F 查找条）。未翻译的只有 console 与诊断日志。
+
+**技术**：`locale.register("uiTweaks", {zh, en})` + `locale.bind` + `tr(key, fallback, params)` 包装（locale 服务缺失或缺少词条时回落中文）。词典内联在 `lib/client.js`（无构建步骤，require JSON 不可靠）。语言切换靠 `locale.subscribe` → `localeRerenderers` 手动重画。
+
+**体积（实测）**：
+
+| 项 | i18n 前 | 后 | 变化 |
+|---|---|---|---|
+| `lib/client.js` | 463,362 | 523,900 | +60,538（+13.06%） |
+| gzip 后 | 142,860 | 160,289 | +17,429（+12.20%） |
+| npm packed | — | 256,478 | — |
+| DICT | — | 293 key / 36,851 字节 | 占文件 7.03% |
+
+**验证**：
+
+1. `node --check lib/client.js` 通过。
+2. DICT zh/en 各 293 个 key，集合完全相同；`tr()` 调用 322 处去重 293 key，无缺失；320+ 处 fallback 与 `DICT.zh` 零不一致；自引用条目 0。
+3. 中文环境真机（Web GUI 59975，`navigator zh-CN`）：`localeProbe()` = `{hasT:true, active:"zh", dictKeys:293}`；Ctrl+F 查找条 placeholder「在当前会话中查找…」、aria「关闭会话查找 / 上一个匹配 / 下一个匹配」、下拉「已加载 / 单次加载」、scope title 完整中文。
+4. 英文环境真机（CDP `Page.addScriptToEvaluateOnNewDocument` 覆盖 `navigator.languages=['en-US','en']` 后重载）：`localeProbe()` = `{hasT:true, active:"en", dictKeys:293}`；查找条 placeholder「Find in current session…」、aria「Close session find / Previous match / Next match」、下拉「Loaded / Load one page」、scope title 完整英文。
+5. 测完已清理注入（关掉那个 tab 重开），环境恢复 `zh-CN / active:"zh"`。
+
+**未验证**：
+
+- 更新检查面板与全局搜索面板的**真机中英对照**未验（Web GUI 无法触发：更新面板需点开、搜索面板的快捷键只给桌面端绑了默认键）。
+- 其余 6 种语言（ja/es/fr/de/ru/pt）**未做**，只做了中英；缺词条时回落中文。
+- 桌面 Electron 真机未验（桌面会话锁定）。
+
 ## 0.3.0-rc.5 × 0.6.0 · 2026-12-25
 
 环境：Windows，DSH `0.3.0-rc.5`（运行时 `Runtime.getVersion` 与 app.asar 包版本一致），desktop profile（本插件 `link:` 自仓库），通过 DSH Web GUI 在 Chromium（agent 浏览器）里验收。桌面 Electron 客户端的窗口本轮没有单独点测。
