@@ -35,22 +35,22 @@
 
 ## 模块要点
 
-### PTC 模式（OPS）预设（host 半区，`features.opsPtcPreset`）
+### PTC 模式（PTC-OPS）预设（host 半区，`features.ptcOpsPreset`）
 
-- 预设的两种存在形式：bundle patch 里的声明行，或插件在运行期调 `ctx.get('agentPresets').register(definition)`（`PresetDefinition = {id, name?, description?, order?, plugins}`）。**两者都随插件生命周期**：bundle 卸载/禁用即消失，运行期注册会随上下文销毁被注销。`ops-ptc` 原先由 dsh-ops 运行期注册，所以插件一停用预设就跟着没。
-- 要"卸载插件后仍在"，只能把声明写进 **profile 的 patch**：`ctx.get('configEditor').insert({ id: 'preset-ops-ptc', name: '@deepseek-ai/dsh-agent-preset', config })`。这一行属于 profile 而非 bundle，卸载本插件也不会消失；`insert` 会等 Loader 重算并确认该行真的启动，失败时把文件回滚——所以 insert 成功本身就是一次可用性验证。
-- **播种后不再自动更新（2026-12-28）**：`configEditor.editRow()` 的 `matchesOverride` 要求 `patch.insert === undefined`，对 `insert` 块里的条目**永远匹配不到**，于是每次都在顶层 `document.add` 新建一份 —— 实测 profile 里出现过两份 `preset-ops-ptc`（一份 insert、一份顶层 id）。修复：`syncOpsPtcPreset` 里 `found.row.inserted` 为真时直接 `return false`，播种后保持原样。代价：改 `OPS_PTC_DEFINITION` 不会自动同步到已有 profile。**教训：`config-editor` 只有 `insert` / `remove` / `edit` / `editRow`，没有「更新 insert 条目」的 API。**
-- 每次启动做一次**受控同步**，而不是无条件覆盖：读 `configEditor.configuration()` 找 `entry.options.id === 'preset-ops-ptc'` 的那一行，`override` 就是 profile patch 里写的 config。三种情况——行不在（用户删了）→ 什么都不做；`override` 等于上次写入的内容 → 与当前定义不同就 `editRow` 原地更新（**自动跟随新版**）（**已废弃**：2026-12-28 起因 editRow 对 insert 条目无效而停止，见上一条）；不等 → 视为用户改过，写入 `userModified` 后永久停手。上次写入的内容记在 `ui-tweaks/preset-seeded.json`，比较用 `stableStringify`（键排序后比较）。
+- 预设的两种存在形式：bundle patch 里的声明行，或插件在运行期调 `ctx.get('agentPresets').register(definition)`（`PresetDefinition = {id, name?, description?, order?, plugins}`）。**两者都随插件生命周期**：bundle 卸载/禁用即消失，运行期注册会随上下文销毁被注销。`ptc-ops` 原先由 dsh-ops 运行期注册，所以插件一停用预设就跟着没。
+- 要"卸载插件后仍在"，只能把声明写进 **profile 的 patch**：`ctx.get('configEditor').insert({ id: 'preset-ptc-ops', name: '@deepseek-ai/dsh-agent-preset', config })`。这一行属于 profile 而非 bundle，卸载本插件也不会消失；`insert` 会等 Loader 重算并确认该行真的启动，失败时把文件回滚——所以 insert 成功本身就是一次可用性验证。
+- **播种后不再自动更新（2026-12-28）**：`configEditor.editRow()` 的 `matchesOverride` 要求 `patch.insert === undefined`，对 `insert` 块里的条目**永远匹配不到**，于是每次都在顶层 `document.add` 新建一份 —— 实测 profile 里出现过两份 `preset-ptc-ops`（一份 insert、一份顶层 id）。修复：`syncPtcOpsPreset` 里 `found.row.inserted` 为真时直接 `return false`，播种后保持原样。代价：改 `PTC_OPS_DEFINITION` 不会自动同步到已有 profile。**教训：`config-editor` 只有 `insert` / `remove` / `edit` / `editRow`，没有「更新 insert 条目」的 API。**
+- 每次启动做一次**受控同步**，而不是无条件覆盖：读 `configEditor.configuration()` 找 `entry.options.id === 'preset-ptc-ops'` 的那一行，`override` 就是 profile patch 里写的 config。三种情况——行不在（用户删了）→ 什么都不做；`override` 等于上次写入的内容 → 与当前定义不同就 `editRow` 原地更新（**自动跟随新版**）（**已废弃**：2026-12-28 起因 editRow 对 insert 条目无效而停止，见上一条）；不等 → 视为用户改过，写入 `userModified` 后永久停手。上次写入的内容记在 `ui-tweaks/preset-seeded.json`，比较用 `stableStringify`（键排序后比较）。
 - **坑（0.5.0 首版踩过）**：`configuration()` 里 **insert 行的 `override` 恒为空对象**，真正的配置在 `inherited`（composed 结果）。拿 `override` 比较会永远判成"用户改过"，于是第一次启动就写死 `userModified`、再也不更新。现在按 `inserted` 决定取 `inherited` 还是 `override`；旧记录由 `PRESET_SYNC_ENGINE` 版本号触发一次复核，不会被历史误判永久锁死。
 - 失败时落 `ui-tweaks/preset-sync-mismatch.json`（两边文本 + 首个差异位置），下次排查不用再靠猜。
 - `insert` 落笔前二次确认（重读 seed 与 `configuration()`）：4 秒延迟里可能发生插件热重载重排定时器、或用户手加同名行。
 - 这套判断刻意保守：任何读不到的异常都只 warn 并跳过，绝不在不确定的情况下覆盖用户配置。
-- 会话头 `agentPreset` 记的是预设 id（本机实测：ops-ptc 30 / ptc 26 / cordis 4 / standard 3），**预设缺席时这些会话组不出 agent**——这是必须让它落在 profile 里的根本原因。
+- 会话头 `agentPreset` 记的是预设 id（本机实测：ptc-ops 28 / ptc 26 / cordis 4 / standard 3），**预设缺席时这些会话组不出 agent**——这是必须让它落在 profile 里的根本原因。
 - `$DSH_HOME/.agent-presets/<id>/` 是**旧格式**，0.3.0 已不读（官方 dsh-doc 原话 "Nothing reads that directory any more"）；要恢复老预设必须做成声明或运行期注册。
-- 快照 `lib/presets/ops-ptc.mjs` 取自**本机 0.3.0 内置 ptc 预设**（不是 dsh-ops 那份从 0.2.3-alpha.2 生成的旧拷贝——后者还引用已删除的 `dsh-tool-executor-ptc`），只改 id/name/description/order，并把 dsh-ops 的批量调用指导改写成工具无关版本（它原文档大量引用 `ops_*` 与 `__DSH_OUTPUT__`）挂到 `persona.config.prefix`——这是预设声明里唯一不需要额外插件就能注入提示的位置。**DSH 升级后重跑生成脚本再 diff**：
+- 快照 `lib/presets/ptc-ops.mjs` 取自**本机 0.3.0 内置 ptc 预设**（不是 dsh-ops 那份从 0.2.3-alpha.2 生成的旧拷贝——后者还引用已删除的 `dsh-tool-executor-ptc`），只改 id/name/description/order，并把 dsh-ops 的批量调用指导改写成工具无关版本（它原文档大量引用 `ops_*` 与 `__DSH_OUTPUT__`）挂到 `persona.config.prefix`——这是预设声明里唯一不需要额外插件就能注入提示的位置。**DSH 升级后重跑生成脚本再 diff**：
   `node scripts/build-preset-snapshot.cjs "<安装目录>\resources\app.asar"`
 - 快照里的 `!!js` 表达式保留成 `{ "__js": "表达式" }`，由 `lib/presets/resolve.mjs` 在注册前求值：平台判断、`!ctx.get('服务')`、`createRequire(baseUrl).resolve(...)` 三种形态；认不出的值整条丢弃（宁可少一行，也不注册字段类型错误的预设）。
-- `insert` 延后 4s：避免在 host 启动的 apply 阶段就去触发 Loader 重算。定义同时写进 `profiles/<profile>/ui-tweaks/presets/ops-ptc.json`（灾难恢复用，可手工对照）。
+- `insert` 延后 4s：避免在 host 启动的 apply 阶段就去触发 Loader 重算。定义同时写进 `profiles/<profile>/ui-tweaks/presets/ptc-ops.json`（灾难恢复用，可手工对照）。
 - 迁移 dsh-ops 时必须同时清掉 profile patch 里 `- id: dsh-ops-shell` / `dsh-ops-file`（`name: dsh-ops/shell`、`dsh-ops/file`）两条 insert 行：它们不随 bundle 停用而消失，包一旦卸载/被门禁挡住就是悬空引用——这是本机「会话消失、工作区无法新建会话」那次崩溃的直接嫌疑。
 - 退化路径：没有 `configEditor` 的旧版 DSH 退回 `agentPresets.register()`（此时预设随插件生命周期，卸载即消失），并 `console.warn` 说明。任何失败都只 warn，不拖垮其它模块。
 
@@ -251,7 +251,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 - 0.4.9：适配 DSH 0.3.0 —— `pluginManager.listBundles` 改为 1 参（`{ names?: string[] } | undefined`），网关按**实参个数**严格校验，原来 0 实参的写法在 0.3.x 上必抛 `expected 1 argument(s), got 0`：表现为「检查更新」直接红字「读取插件清单失败」（`checkNow` 的 catch），而卸载轮询 `bundleStillListed`、超时复查 `recoverAfterUnknown`、装完回读 `attempt` 三处是静默降级。新增 `callListBundles(pm)` 收敛 4 处调用，运行期探测 arity 并缓存，0.2.x / 0.3.x 共存；`engines.dsh` 放宽到 `>=0.2.0-rc.1 <0.4.0`（0.3.0 的 `listPlugins` / `installBundle` / `removeBundle` / `waitForInstall` / `cancelInstall` 实参个数均已核对仍然匹配）。
 
-- 0.5.0：新增预设「PTC 模式（OPS）」（`id: ops-ptc`，`features.opsPtcPreset` 默认开）——首次启动用 `configEditor.insert()` 把声明**写进 profile patch**，因此卸载本插件后仍然存在，用户在预设界面可自行删除且不会被写回；定义快照取自本机 0.3.0 内置 ptc 预设 + 一段工具无关的批量调用指导，另存 `profiles/<profile>/ui-tweaks/presets/`。起因：0.3.0 的版本门禁把 dsh-ops 挡下后，本机 62 个会话里有 30 个绑在 `ops-ptc` 上却组不出 agent；dsh-ops 自身也不再兼容，其配置行（`dsh-ops/shell`、`dsh-ops/file`）已从 profile patch 清掉，插件随后卸载。
+- 0.5.0：新增预设「PTC 模式（PTC-OPS）」（`id: ptc-ops`，`features.ptcOpsPreset` 默认开）——首次启动用 `configEditor.insert()` 把声明**写进 profile patch**，因此卸载本插件后仍然存在，用户在预设界面可自行删除且不会被写回；定义快照取自本机 0.3.0 内置 ptc 预设 + 一段工具无关的批量调用指导，另存 `profiles/<profile>/ui-tweaks/presets/`。起因：0.3.0 的版本门禁把 dsh-ops 挡下后，本机 62 个会话里有 30 个绑在 `ptc-ops` 上却组不出 agent；dsh-ops 自身也不再兼容，其配置行（`dsh-ops/shell`、`dsh-ops/file`）已从 profile patch 清掉，插件随后卸载。
 - 0.5.1：修 0.5.0 更新流程的两处 bug —— ① 版本门禁读不到「只有 `@deepseek-ai/dsh-*` peer、且范围用 `||` 分支」的声明（`dsh-find-all` 就是这样被放行 → 安装器以 `incompatible-version` 拒绝 → 回滚也被拒 → 包被删）；现在按官方同序取全部 `@deepseek-ai/dsh*` peer 并支持 `||`，且判为不满足时 `enqueue` 直接拒绝、不再先卸载。② 回滚/报错消息的异步续体读的是会被下一项覆盖的 `busyBefore/busyLatest`（把同批 dsh-context 的 `0.95.0` 拼成了 find-all 的版本号）→ 改为 `startOne` 时的不可变快照 `itemBefore/itemLatest`。
 - 0.5.2：更新结果认 `application`：`applied`（0.3.x 多数是热重载）→ 行落 `current`、横幅说「已生效」不催重启；只有 `restart-required` 的才落新状态 `restart`（标签「重启生效」+ 原因）并计入待重启名单。重启弹窗的「已更新 N 个插件…」也只在有待重启项时出现。认不出的 `application` 仍走原来的 `unknown` 路径（不猜、不催重启）。
 - 0.5.3：模块 19 `ime-selection-fix`（`features.imeSelectionFix`，默认开）——选中文字后用中文输入法打字会多吞选区后的字符（Lexical 0.49 contenteditable 的 composition 双重删除）：keydown 229 时先 `execCommand('delete')` 把选区删掉、光标折叠，再让输入法组字。
