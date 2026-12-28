@@ -1,4 +1,4 @@
-/* 生成 lib/presets/ops-ptc.mjs —— 把 DSH 内置 ptc 预设（app.asar 里的
+/* 生成 lib/presets/ptc-ops.mjs —— 把 DSH 内置 ptc 预设（app.asar 里的
  * @deepseek-ai/dsh-web-app/presets/ptc.patch.yml）转成我们仓库里的 ESM 定义快照。
  *
  * 用法（在仓库根目录）：
@@ -18,7 +18,7 @@ const { pathToFileURL } = require("url");
 
 const asarPath = process.argv[2];
 const presetInside = process.argv[3] || "dsh/node_modules/@deepseek-ai/dsh-web-app/presets/ptc.patch.yml";
-const outFile = process.argv[4] || path.join(process.cwd(), "lib", "presets", "ops-ptc.mjs");
+const outFile = process.argv[4] || path.join(process.cwd(), "lib", "presets", "ptc-ops.mjs");
 
 if (!asarPath) {
   console.error("用法: node scripts/build-preset-snapshot.cjs <app.asar> [preset路径] [输出文件]");
@@ -77,15 +77,15 @@ const doc = yaml.load(yamlSource.toString("utf8"), { schema });
 const row = doc[0].insert[0];
 const def = row.config;
 
-/* ---- 3. 换成 ops-ptc 身份 ---- */
-def.id = "ops-ptc";
-def.name = "PTC 模式（OPS）";
+/* ---- 3. 换成 ptc-ops 身份 ---- */
+def.id = "ptc-ops";
+def.name = "PTC 模式（PTC-OPS）";
 def.description = "PTC 工具面 + 批量调用指导。";
 def.order = 6;
 
 /* ---- 4. 批量调用指导 ----
- * dsh-ops 的 ops-ptc 相对官方 ptc 只多了一件事：把 `prompts/batching-guidance.md`
- * 作为提示段发布出去（MODE_PLANS['ops-ptc'].section，以及 applyResolvedMode 里的
+ * dsh-ops 的 ptc-ops 相对官方 ptc 只多了一件事：把 `prompts/batching-guidance.md`
+ * 作为提示段发布出去（MODE_PLANS['ptc-ops'].section，以及 applyResolvedMode 里的
  * promptPolicy）。它那份文档大量引用 ops_* 工具与 __DSH_OUTPUT__，脱离 dsh-ops 就不成立；
  * 这里改成工具无关的等价约定，挂在 persona 前缀后面（预设声明里唯一不需要额外插件就能
  * 注入提示的位置）。 */
@@ -111,7 +111,7 @@ persona.config.prefix = persona.config.prefix.replace(/\s+$/, "") + "\n\n" + BAT
 
 const texts = [
   "/* 自动生成，请勿手改。来源：DSH 内置 ptc 预设（@deepseek-ai/dsh-web-app/presets/ptc.patch.yml）",
-  "   + ops-ptc 身份 + 一段工具无关的批量调用指导（等价于 dsh-ops 的 batching-guidance，不引用 ops_*）。",
+  "   + ptc-ops 身份 + 一段工具无关的批量调用指导（等价于 dsh-ops 的 batching-guidance，不引用 ops_*）。",
   "   重新生成：node scripts/build-preset-snapshot.cjs <app.asar>",
   "   __js 标量由 lib/presets/resolve.mjs 在注册前按本机平台/服务解析。 */",
   "export const PRESET_DEFINITION = " + JSON.stringify(def, null, 2) + ";",
