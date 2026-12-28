@@ -95,6 +95,25 @@
 - 用户追问：「选择范围模式咋没了？之前不是还有已加载和单次加载两个模式吗？」——1338 把范围档和按钮一起删过头了。**恢复**（从 `7f3b196` 的模块原样接回，再摘掉按钮）：范围下拉（`已加载` / `单次加载`，默认 `page`）、`loaded/page` 状态与按会话 localStorage 记忆、`sessions` 注入、`loadOnePage()`、`updateScopeLabel()`、`updateCount` 的「（已加载）」文案与 title 提示、`moveMatch` 在第一处/无命中时按「上一个」加载一页、`focusOn` 的 `afterLoad` 定位。**保持删除：查找条里的「加载更早」按钮（`moreBtn`/`updateMoreBtn`）**——用户只反对那个按钮；`page` 档加载一页的入口是第一处/无命中时按「上一个」（▲）。源码扫描：`installFindInSession` 内无 `moreBtn`/`updateMoreBtn` 引用，有 `scopeSel/loadOnePage` 等。
 - 验证（build `0.7.0-20261228-1351`，Web GUI 59975，`dsh-db-console` 重新打开后 `scrollHeight` 2,929 / `scrollTop` 2,206）：CDP Ctrl+F 打开 → `.dshuiw-fb` 存在，按钮 `["✕","▲","▼"]`（没有「加载更早」），`select` 值 `page`、选项 `["已加载","单次加载"]`，两行子元素 `[2,4]`；`Input.insertText("条")` → `0 / 0（已加载）`，title「当前已加载内容里没有命中；点『上一个』（▲）往上加载一页」；切「已加载」→ `无结果`、title 为空；切回「单次加载」→ `0 / 0（已加载）`。点 ▲ → `loadOnePage` 生效：`scrollHeight` 2,929 → 6,368、计数 `1 / 1（已加载）`、`dshuiw-find` 高亮存在、定位到命中（`scrollTop` 2,324）；Esc 后查找条消失。
 
+### 2026-12-28 追加四：两套「屏蔽自动加载」合并成共享盾（build `0.7.0-20261228-1415`，当前形态）
+
+用户追问「你收尾这么快？收尾的定义是什么？」，复查发现上一轮漏了一处真实缺陷：自绘滚动条与 Ctrl+F 查找条**各自**实现了一套覆盖 `[data-chat-history].getBoundingClientRect` 的盾，并且各自 `delete` 还原，互相抹掉。
+
+**缺陷复现**（build 1351）：拖到顶（滚动条持盾，`ownRect=true` / `edgeTop=-19906`）→ 开查找条输入「已完成」（计数 `1 / 4`，查找条也持盾）→ 查找条 800ms 延迟释放把滚动条的盾 `delete` 掉（`ownRect=false` / `edgeTop=94`）→ 悬停 DSH 带 0.1s `color` 过渡的 `BUTTON.hE4tRW_root` → `scrollHeight` 2,929 → 6,368、`scrollTop` 0 → 3,439，「拖到顶后悬停就自动加载」老毛病回归。
+
+**修复（build 1415）**：新增模块级 `historyShield`（引用计数 `acquire/release(owner)` + `maintain()` + `rect()`）；滚动条侧改为 `sbShieldOn` 布尔 + `acquire/release("scrollbar")`，查找条侧改为 `findShieldHeld` + `acquire/release("find")`，计数归零才真正还原；`maintain()` 在 React 换节点时把盾挪到新节点；`rect(edge)` 返回不受盾影响的真实矩形供「是否仍在顶部加载区」判断。查找条 `closeFindBar` 仍延迟 800ms 释放，`onDispose` 立即释放。
+
+**修后验证（build 1415，Web GUI 59975，`dsh-db-console`，`scrollHeight` 初始 2,929）**
+
+1. 拖到顶（`top 0`）松手 → 滚动条持盾（`ownRect=true` / `edgeTop=-19906`）；开查找条输入「已完成」（`1 / 4`）→ 2.2s 后盾**仍在**；Esc 后 1.5s 仍持盾；悬停 `BUTTON.hE4tRW_root`（0.1s color 过渡）→ 仍 `top 0` / `sh 2,929`，**不再加载**。
+2. 拖到 `top 0` 松手持盾，在内容区滚轮 `deltaY=-300` → +200ms 盾释放（`ownRect=false` / `edgeTop=94`）、走 DSH 自己的自动加载（`sh 6,368` / `top 3,440`）。
+3. 拖到 `top 401`（仍在顶部加载区）松手持盾 → 内容区滚轮 `deltaY=-400` → 盾释放 + 自动加载（`sh 6,368` / `top 3,440`）。
+4. 拖到 `top 0` 松手持盾 → 点 DSH「加载更早」→ +900ms `sh 6,368` / `top 3,439` / 盾已释放。
+5. 查找条单独使用（无滚动条持盾）：拖到顶 → 滚轮（盾释放）→ 开查找条输入「已完成」→ Esc +1.5s：`ownRect=false`（查找条的盾已正常释放，无泄漏）。
+6. 源码扫描：`shieldedEdge` / `edgeOriginalRect` / `maintainShield(` / `findShieldEdge` / `__dshuiwRect` 全部 0 处；`shieldAutoLoad` 调用点仅剩 1 处 `true` + 1 处 `false`（`closeFindBar`），`onDispose` 走 `releaseFindShield(0)`。
+
+**未验证**：桌面 Electron 真机（桌面会话锁定）；Web GUI + CDP 真实指针/滚轮事件验收。
+
 ## 0.3.0-rc.5 × 0.6.0 · 2026-12-25
 
 环境：Windows，DSH `0.3.0-rc.5`（运行时 `Runtime.getVersion` 与 app.asar 包版本一致），desktop profile（本插件 `link:` 自仓库），通过 DSH Web GUI 在 Chromium（agent 浏览器）里验收。桌面 Electron 客户端的窗口本轮没有单独点测。
