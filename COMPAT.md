@@ -25,7 +25,7 @@
 - Ctrl+F 不再整段加载（0.7.0 追加，最终形态）：`/session-find` 对当前会话「输入法」返回 `total 10 / docs 8 / firstSeq 10`；输入后窗口仍是 114 轮、`scrollHeight` 4,322（**没有自动加载**），计数 `0 / 10`、按钮「加载更早」；点一次只 `loadOlder()` 一页（早期 `loadThrough(firstSeq)` 一次拉 3 万条的版本已废弃）。查找条计数区固定 88px、「加载更早」用 `visibility` 占位，按钮长度不再跳。
 - 右侧栏打开时滚动条不再消失（0.7.0 追加）：侧栏关闭时宿主 1098..1112（与旧位置一致）；打开后官方调宽条 `width:0`、`left` 挪到 830，旧代码会 `display:none`；现在宿主 665..679（列右缘 652 + 13），thumb 可见（t 553 / h 72），拖动仍生效（scrollTop 0 → 1977）。
 - 拖动不再触发自动加载、可一路到顶（0.7.0 最终，真机）：dsh-web-shell（140 轮 / `scrollHeight` 7,486 / `clientHeight` 725）从 thumb 连续拖到 `scrollTop = 0`（拇指 76..133 = 轨道顶端），`scrollHeight` 全程保持 7,486、轮次保持 **140**；松手后 3 秒仍 0 / 7,486 / 140，`[data-chat-history]` 的 `getBoundingClientRect` 覆盖已 `delete`（`patched = false`）。修前同一操作是 140 → 298 轮、`scrollHeight` 7,486 → 26,527，`scrollTop` 被弹到 19,041。
-- **原生滚动条拖到顶不加载**（0.7.0 对照，真机）：直接拖 x≈1252 的原生滚动条到 `scrollTop=0`，按住期间 8 个 `scroll`、**0 个 `scrollend`**，`scrollHeight` 保持 7,486、轮次保持 140；松手后才有一次 `scrollend`，仍 140 轮。这解释了「官方不会自动加载」的真正原因。
+- **原生滚动条拖到顶不加载**（0.7.0 对照，真机）：直接拖 x≈1252 的原生滚动条到 `scrollTop=0`，按住期间 8 个 `scroll`、**0 个 `scrollend`**，`scrollHeight` 保持 7,486、轮次保持 140；松手后才有一次 `scrollend`，仍 140 轮。这解释了「官方不会自动加载」的真正原因。（**2026-12-28 复测推翻**：同一 Web GUI 路径下原生滚动条拖到顶松手后 DSH 会立即加载一页，见下一节。）
 - 真实滚轮也会自动加载（0.7.0 对照，真机）：CDP `mouseWheel` 向上滚 2,400px，`scroll` 到 1,335 → `scrollend` → `hist-loading` → `hist-pendingConsumption` → `hist-idle`，140 → **298 轮**、`scrollHeight` 7,486 → 26,527。说明自动加载与输入方式无关，只取决于 `confirmHistoryStart()`。
 - 手动「加载更早」不受 shield 影响（0.7.0，真机）：拖到 `scrollTop=0` 松手（140 轮不变）后点官方按钮，仍正常加载到 298 轮 / 26,527。
 - 「加载更早」按钮拖动期间可见（0.7.0 追加，真机）：第一版用 `transform: translateY(-20000px)` 移动元素，按钮跟着消失在屏幕外（`edgeTop = -19908`）。改为只覆盖 `getBoundingClientRect`（报 `bottom ≈ -19882`）后，元素真实位置 `edgeTop = 92`，拖到顶时截图确认按钮清晰可见；松手 3 秒后 `patched = false`（已还原）、`scrollTop` 仍 0、轮次仍 140。
@@ -43,6 +43,31 @@
 - 浅色主题、macOS/Linux、超大历史下 `loadThrough` 的内存占用与取消延迟、`filterEvents` 的失败路径 UI 未验。
 - 桌面 Electron 客户端的原生滚动条拖动**未验**（本轮全部在 Web GUI 61010 上做，用 CDP `Input.dispatchMouseEvent` 驱动）；桌面端如表现不同需按同样步骤复测。
 - 拖动期间屏蔽自动加载用的是覆盖 `[data-chat-history].getBoundingClientRect`，若 DSH 后续版本改读别的属性（如 `offsetTop` / `getClientRects`）会失效，表现为拖到顶又自动加载。
+
+### 2026-12-28 追加：滚动条「松手 / 悬停」触发加载的修正（build `0.7.0-20261228-1256`）
+
+环境：Windows / DSH `0.3.0-rc.5` / desktop profile `link:` 自仓库 / DSH Web GUI `http://127.0.0.1:59975`（agent 浏览器，`window.__DSHUIW_BUILD__` 确认 1256）+ CDP `Input.dispatchMouseEvent`。会话 `dsh-db-console`（`scrollHeight` 2,929 / `clientHeight` 723 / `scrollTop` 2,206 = 底部；`hasMore` 为真，边缘按钮 `[data-chat-history]` 在顶部）。
+
+**复测与推翻**
+
+- 原生滚动条（x≈1251，宽 5px）从底部拖到顶：按住期间不展开；松手后 `[data-chat-history]` 立即 `idle → pendingConsumption`，约 +300ms `scrollHeight` 2,929 → 6,368、`scrollTop` 0 → 3,439、状态回 `idle`。即**官方滚动条拖到顶松手会自动加载一页**（上一节「原生拖到顶不加载」的旧结论作废）。
+- 按住原生滚动条停在 `scrollTop=212`（顶部加载区内）1.5 秒：按住期间 DSH 已把状态置为 `pendingConsumption`（已请求 `loadOlder`），但页面在按住期间没有展开。
+- 旧 build 1235 复现用户报告（带 800ms 延迟还原 + `transitionend` 拦截）：自绘滚动条拖到 `scrollTop=0` 松手，等 1.3 秒仍 `scrollHeight` 2,929 / `scrollTop` 0；随后鼠标移到普通段落（`P`）无反应；移到官方带 0.1s `color` 过渡的按钮（`BUTTON.hE4tRW_root`「已完成，用时 3分20秒」）→ 该按钮 `transitionend` 后立刻 `scrollHeight` 2,929 → 6,368、`scrollTop` 0 → 3,439。
+- 同步实测：拇指 hover 的 `transitionend/transitioncancel` 只在我们的 shadowRoot 内触发，**到不了 document**（document 捕获段一条没收到）；因此 `c6e66ea` 的 `blockHoverTransitionEnd` 无效且多余，已删除。真正触发链路是 **DSH 自己按钮的 `transitionend`** → DSH 注册在 document 捕获段的 `onHistoryRelease`（不校验 target）→ `events.history()` → `requestHistoryCheck()` → `checkHistory()`。
+- 根因：原生滚动条松手会发 `scrollend` → DSH 立刻检查并加载；我们的盾把拖动期间每次 `scrollTop` 写入产生的 `scrollend` 引发的检查都挡了，松手后又延迟 800ms 才还原，松手那次检查落空；800ms 后已没有检查，之后任意一次 `transitionend`（悬停官方带过渡按钮）触发的检查就在顶部区执行了 `loadOlder` —— 表现为「拖到顶后鼠标经过上部才自动加载」，与原生不一致。
+
+**修复（build 1256）**
+
+- 拖动期间保留 `shieldHistoryEdge`（覆盖 `[data-chat-history].getBoundingClientRect`，防我们写 `scrollTop` 产生的即时 `scrollend` 让拇指还没到顶就加载）；**松手立即还原**，并在 `release()` 里补发一次 `scrollend`（`new Event("scrollend", { bubbles: true })` 派发到滚动区），让 DSH 走 `onScrollEnd → events.history() → requestHistoryCheck()` —— 与原生滚动条松手同一条路径。删掉 800ms 延迟与 `blockHoverTransitionEnd`。
+
+**修后验证（build 1256，同环境）**
+
+1. 拖到 `scrollTop=0` 松手：+0ms `[data-chat-history]` 变 `loading`（已触发自动加载）；+100ms `scrollHeight` 2,929 → 6,368、`scrollTop` 0 → 3,439、状态 `idle`。之后把鼠标移到带过渡的 `BUTTON.hE4tRW_root` 并停留 1.6 秒：`scrollHeight` 仍 6,368、不再加载。
+2. 拖到 `scrollTop=1,996`（顶部加载区外：边缘 `bottom=-1,876`，距滚动区顶 1,954 > 2×723）：松手后 1.5 秒不加载；悬停带过渡按钮 1.5 秒仍不加载。
+3. 从 1,996 继续拖到 `scrollTop=519`（进入顶部加载区）松手：+0ms `loading`；+120ms `scrollHeight` 6,368 → 9,579、`scrollTop` 3,730、状态 `idle`；之后无悬停误触发。
+4. 手动点「加载更早」按钮：`scrollHeight` 9,579 → 14,157，仍正常加载一页。
+
+**未验证**：桌面 Electron 客户端本轮桌面会话锁定，未用真鼠标复测（Web GUI + CDP 真实指针事件与 DSH 源码路径一致）；原生滚动条按住 1.5 秒后松手未等到 `pendingConsumption` 被消费（CDP 驱动原生滚动条时 `pointerup` 行为可能与真实鼠标不同），不影响自绘滚动条的结论。
 
 ## 0.3.0-rc.5 × 0.6.0 · 2026-12-25
 
