@@ -85,10 +85,15 @@
 3. 保持上述状态，用真实鼠标点击 DSH 顶部「加载更早」按钮（按钮 rect 716.5..812.5 × 94..120）：+0ms `idle→loading`；+120ms `scrollHeight` 2,929 → 6,368、`scrollTop` 0 → 3,439、状态 `idle`；+400ms `patched=false`（已离开顶部区自动还原盾）。手动加载正常。
 4. 重新加载页面回到 2,206；把自绘滚动条拖到 `scrollTop=600`（顶部区内）松手：+600ms 仍 600 / 2,929 / `patched=true`；鼠标移到带过渡按钮并停留 700ms 仍 600 / 2,929 / `idle`（悬停不加载）；随后在对话内容区 (600,300) 用 `Input.dispatchMouseEvent(type=mouseWheel, deltaY=-300)` 滚轮：+100ms `scrollTop` 3,739、`scrollHeight` 6,368、状态 `idle`、`patched=false` —— 滚轮立即还原盾并走 DSH 自己的自动加载，正常生效。
 
-**同轮：Ctrl+F 查找条去掉「加载更早」按钮与范围档（build 1338）**
+**同轮：Ctrl+F 查找条去掉「加载更早」按钮与范围档（build 1338；范围档已在 1351 恢复，见下节）**
 
 - 用户质问截图里查找条下行的「加载更早」按钮：「你这加载更早的按钮何意味？什么时候让你加了？」——该按钮是之前「单次加载」档带的 `moreBtn`（`loadOnePage()` 的入口），并非 DSH 的功能，用户从未要求。整块删除：范围下拉 `scopeSel`、`loaded/page` 两档状态、localStorage `dshuiw-find-scope` 读写、`sessions` 服务注入、`loadOnePage()`、`updateMoreBtn()`、`updateScopeLabel()`、加载态/失败态文案与样式；查找条现在只有：上行搜索框 + ✕，下行计数 + ▲ + ▼，只搜当前已加载 DOM。
 - 验证（build 1338，同页面）：CDP `Input.dispatchKeyEvent` Ctrl+F 打开 → `.dshuiw-fb` 存在，按钮仅 `["✕","▲","▼"]`，`selects=[]`，两行子元素数 `[2,3]`，宽 300 / 高 68.19；`Input.insertText("条")` 后计数 `1 / 1`、`CSS.highlights` 的 `dshuiw-find` 与 `dshuiw-find-active` 都存在；点击 ▲/▼ 正常（单命中保持 1/1）；Esc 后查找条消失（`b` 不存在）。源码扫描：`installFindInSession` 内已无 `moreBtn/scopeSel/loadOnePage/loadError/loadFailed/loadSeq/addedCount/...` 引用。
+
+### 2026-12-28 追加三：恢复查找条范围两档（build `0.7.0-20261228-1351`，当前形态）
+
+- 用户追问：「选择范围模式咋没了？之前不是还有已加载和单次加载两个模式吗？」——1338 把范围档和按钮一起删过头了。**恢复**（从 `7f3b196` 的模块原样接回，再摘掉按钮）：范围下拉（`已加载` / `单次加载`，默认 `page`）、`loaded/page` 状态与按会话 localStorage 记忆、`sessions` 注入、`loadOnePage()`、`updateScopeLabel()`、`updateCount` 的「（已加载）」文案与 title 提示、`moveMatch` 在第一处/无命中时按「上一个」加载一页、`focusOn` 的 `afterLoad` 定位。**保持删除：查找条里的「加载更早」按钮（`moreBtn`/`updateMoreBtn`）**——用户只反对那个按钮；`page` 档加载一页的入口是第一处/无命中时按「上一个」（▲）。源码扫描：`installFindInSession` 内无 `moreBtn`/`updateMoreBtn` 引用，有 `scopeSel/loadOnePage` 等。
+- 验证（build `0.7.0-20261228-1351`，Web GUI 59975，`dsh-db-console` 重新打开后 `scrollHeight` 2,929 / `scrollTop` 2,206）：CDP Ctrl+F 打开 → `.dshuiw-fb` 存在，按钮 `["✕","▲","▼"]`（没有「加载更早」），`select` 值 `page`、选项 `["已加载","单次加载"]`，两行子元素 `[2,4]`；`Input.insertText("条")` → `0 / 0（已加载）`，title「当前已加载内容里没有命中；点『上一个』（▲）往上加载一页」；切「已加载」→ `无结果`、title 为空；切回「单次加载」→ `0 / 0（已加载）`。点 ▲ → `loadOnePage` 生效：`scrollHeight` 2,929 → 6,368、计数 `1 / 1（已加载）`、`dshuiw-find` 高亮存在、定位到命中（`scrollTop` 2,324）；Esc 后查找条消失。
 
 ## 0.3.0-rc.5 × 0.6.0 · 2026-12-25
 
