@@ -15,7 +15,11 @@
 
 - **`file:` 是打包快照，`link:` 才是符号链接**：`file:` 时改仓库不生效。
 - **桌面 profile 由 Electron 独占管理**：PATH 上的 `dsh` 被拒；用客户端自带的 `<安装目录>/resources/runtime/cli/bin/dsh.cmd`（与「插件管理」页同实现），或直接在插件页填 `link:<路径>`。
-- 生效方式：**Web 端 `Ctrl+Shift+R`**（bundle 带 `Cache-Control: immutable`）；**桌面客户端重启**（没有硬刷新入口）；装卸插件都要重启服务/客户端；host 半区改动必须完全退出再开。
+- **生效方式（按改动所在半区判断，不要一律说「重启」）**：
+  - **`lib/client.js`（浏览器半区）→ 不需要重启、也不需要刷新页面**。`@deepseek-ai/dsh-client-hmr` 每 `pollIntervalMs`（默认 500ms）对客户端 bundle 做一次 `statSync`，比较 `mtimeMs/ctimeMs/size`；任一变化就 `clientModules.rebuilt(id)` → 广播 `rebuilt` 帧 → 客户端 `entries.reload(id, rev)` 重新拉取该包并重新 `apply()`。实测：08:10:44 写文件，08:10:44.480 就有一条 `boot` 记录（`BUILD` 已是新值），中间没有重启。**上限约 1 秒。**
+  - **`lib/index.js` / `lib/search.js`（host 半区）→ 必须完全退出客户端再开**。`dsh-base` 给 `hmr` 条目配的是 `root: []`（见 `dsh-base/cordis.patch.yml`），即「只保留显式注册的配置监听」，不监听源码模块；`dsh-hmr` README 也写明 `root: []` 时源码改动要重启。
+  - **`lib/client.js` 里「启动时注入」的模块**（宽表格、对话区滚动条、改动卡、动画修复、窗口与栏宽记忆、侧栏折叠记忆等）：客户端重载会重新 `apply()`，但上一轮已经改进 DOM 的补丁不会回滚（我们的 `onDispose` 只摘定时器/观察器，不还原 DOM 结构），**这类改动仍建议重启客户端**，否则会看到叠加或半新半旧的状态。
+  - **验证手段**：`lib/client.js` 顶部 `BUILD` 常量（带时间戳）+ `window.__DSHUIW_BUILD__`；每次改完前端都更新它，控制台值变了才算新代码。实测记录见 `profiles/<profile>/ui-tweaks/client-log.jsonl` 的 `tag:"boot"` 行。
 
 ## 已知坑
 
