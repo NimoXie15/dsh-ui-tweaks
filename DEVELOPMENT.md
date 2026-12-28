@@ -55,7 +55,9 @@
 
 ### 更新检查（模块 3）
 
-- pnpm 的 `minimumReleaseAge` 有两条独立路径：**门禁**（校验磁盘上已有 lockfile，任一未成熟条目 → 整个 profile 安装失败，写精确版本也救不了）与**解析**（显式 `name@版本` 会写入 `minimumReleaseAgeExclude` 并照常安装，只绕开解析）。排查必须用客户端自带的 pnpm 复现。
+- pnpm 的 `minimumReleaseAge` 有两条独立路径：**门禁**（校验磁盘上已有 lockfile，任一未成熟条目 → 整个 profile 的 install/remove 全部失败，写精确版本也救不了）与**解析**（显式 `name@版本` 会写入 `minimumReleaseAgeExclude` 并照常安装，只绕开解析）。排查必须用客户端自带的 pnpm 复现。
+- **「能看到更新」和「能装上更新」走两条不同的路**：`listVersions` 跑的是 `pnpm view <包> versions --json`，只读 registry、不读 lockfile → 永远不被门禁拦；`installBundle`/`removeBundle` 跑 `pnpm install`/`remove`，先校验整个 lockfile → 被门禁拦。所以面板和官方页面都能显示新版，点下去都会失败。实测（2026-12-28）：`pnpm view dsh-cost-meter versions` exit 0；`pnpm install --lockfile-only --dry-run` 报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` exit 1。
+- **门禁期间任何更新都做不了，且不是我们或官方页面的问题**：整个 DSH 里没有任何代码写 `minimumReleaseAgeExclude`，官方没有自助豁免机制。卸载失败时我们只把 pnpm 的**原文**给用户（`policyGateLines()` 摘出 violation 行与包名行），不自己转述、不算到期时刻 —— 报错文本可能是几分钟前产生的，反推窗口不准。
 - 豁免表同包多条时只有**靠前那条生效**（非并集），陈旧条会静默遮蔽新条 → host 的 `normalizeReleaseAgeExcludes()` 收敛成每包一条（结果恒为原条目子集），写前备份、原子替换、写后重读、幂等。
 - **不做冷静期**（0.7.0 起，以官方逻辑为准）：官方插件页不检查 `minimumReleaseAge`，只看版本号；且我们用精确版本 spec，pnpm 会自动写豁免并照常安装。冷却期状态 / 拦截与「强制更新」整套（含 host 的 `precheck-exempt` / `force-exempt` / `schedule-exempt-cleanup` 三条路由与清理定时器）已删除，只留 `normalize-excludes` 归并。
 - **版本比对走官方 `listVersions`**（0.7.0 起）：`ctx.remote.pluginManager.listVersions(name, {})` 返回全部版本（含预发布），每个版本自带 `bundle` / `deprecated` / `incompatible`（后者就是「与当前 DSH 不兼容」，官方已算好）。筛法同官方 `updateCandidate`，但**不排除 prerelease**。拿不到该接口时退回 registry `/latest`。比对**限并发 4 路**，每个查完立刻刷 UI（官方是串行但逐个 patch，用户看到的是「陆续出现」）。
