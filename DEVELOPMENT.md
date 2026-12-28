@@ -53,6 +53,12 @@
 - `insert` 延后 4s：避免在 host 启动的 apply 阶段就去触发 Loader 重算。定义同时写进 `profiles/<profile>/ui-tweaks/presets/ptc-ops.json`（灾难恢复用，可手工对照）。
 - 迁移 dsh-ops 时必须同时清掉 profile patch 里 `- id: dsh-ops-shell` / `dsh-ops-file`（`name: dsh-ops/shell`、`dsh-ops/file`）两条 insert 行：它们不随 bundle 停用而消失，包一旦卸载/被门禁挡住就是悬空引用——这是本机「会话消失、工作区无法新建会话」那次崩溃的直接嫌疑。
 - 退化路径：没有 `configEditor` 的旧版 DSH 退回 `agentPresets.register()`（此时预设随插件生命周期，卸载即消失），并 `console.warn` 说明。任何失败都只 warn，不拖垮其它模块。
+- **改会话头里的 `agentPreset`（`ops-ptc` → `ptc-ops`）会丢数据，按下面的来（2026-12-28 两次事故）**：`<DSH_HOME>/sessions/<workspace>/<id>/session.v4.jsonl.zstd` 是**多帧拼接 zstd**——
+  1. **第一帧必须恰好是一行 header JSON + `\n`**（DSH 读取时校验 `first frame is not exactly one header line`），后续帧放事件批；写帧用 `{ params: { [zlib.constants.ZSTD_c_checksumFlag]: 1 } }`，不开 contentSizeFlag。
+  2. **不要用系统 node 的 `zlib.zstdDecompressSync` 处理会话文件**：本机系统 node 是 v22.23.1，对多帧 zstd **只解出第一帧**（11MB 的会话只返回 204 字节的 header）；替换字段后再压缩写回就成了 ~170 字节的「只剩头」文件，整个会话被静默截断，而用同一个 node 的「解压无异常、0 个旧引用」自检根本发现不了。要用 Electron 自带 node v24（`ELECTRON_RUN_AS_NODE=1 "E:\tools\DeepSeek Harness\DeepSeek Harness.exe" script.cjs`）或流式 `createZstdDecompress`，并**断言解压后的总字节数 / 行数**（不能只看「没报错」）。
+  3. 重打包 = header 单独一帧 + 事件文本按行切块分别 `zstdCompressSync` 再 `Buffer.concat`。写回前先完全退出桌面端，且只在目标文件当前 <4KB（被截断）时才覆盖；写回后删 `storages/session_projcache/sessions/<id>.json`（缓存身份校验不含内容哈希，不清会继续吐旧投影）。
+  4. 验证：宿主 stdout 有 `dsh web: http://127.0.0.1:<port>/?token=…`，拿它换 cookie（`dsh-auth-*`），POST `api/session/projections`（`{args:{request:{sessionId}}}`）看 `sessionStats.turns` 非零且 `agentPreset` 正确；`api/agentPresets/list` 看预设无 `broken`；`session/state` 可读。
+  5. **一次性迁移脚本用完即删，别留在 `%TEMP%`**（2026-12-28 19:55 另一个会话又把 Temp 里的 `migrate3.cjs` 跑了一遍，用同一个 v22 node 把刚恢复的 28 个会话二次截断）；脚本里写死防呆检查（目标尺寸 + 必须用 Electron node）。原始备份在 `%TEMP%\ptc-ops-migration-20261228-190727\sessions\`（28 个文件）。
 
 ### 更新检查（模块 3）
 
