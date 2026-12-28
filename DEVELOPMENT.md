@@ -45,7 +45,7 @@
 - 失败时落 `ui-tweaks/preset-sync-mismatch.json`（两边文本 + 首个差异位置），下次排查不用再靠猜。
 - `insert` 落笔前二次确认（重读 seed 与 `configuration()`）：4 秒延迟里可能发生插件热重载重排定时器、或用户手加同名行。
 - 这套判断刻意保守：任何读不到的异常都只 warn 并跳过，绝不在不确定的情况下覆盖用户配置。
-- 会话头 `agentPreset` 记的是预设 id（本机实测：ptc-ops 28 / ptc 26 / cordis 4 / standard 3），**预设缺席时这些会话组不出 agent**——这是必须让它落在 profile 里的根本原因。
+- 会话头 `agentPreset` 记的是预设 id（本机实测：ptc-ops 28 / ptc 23 / cordis 30 / standard 4），**预设缺席时这些会话组不出 agent**——这是必须让它落在 profile 里的根本原因。
 - `$DSH_HOME/.agent-presets/<id>/` 是**旧格式**，0.3.0 已不读（官方 dsh-doc 原话 "Nothing reads that directory any more"）；要恢复老预设必须做成声明或运行期注册。
 - 快照 `lib/presets/ptc-ops.mjs` 取自**本机 0.3.0 内置 ptc 预设**（不是 dsh-ops 那份从 0.2.3-alpha.2 生成的旧拷贝——后者还引用已删除的 `dsh-tool-executor-ptc`），只改 id/name/description/order，并把 dsh-ops 的批量调用指导改写成工具无关版本（它原文档大量引用 `ops_*` 与 `__DSH_OUTPUT__`）挂到 `persona.config.prefix`——这是预设声明里唯一不需要额外插件就能注入提示的位置。**DSH 升级后重跑生成脚本再 diff**：
   `node scripts/build-preset-snapshot.cjs "<安装目录>\resources\app.asar"`
@@ -53,6 +53,7 @@
 - `insert` 延后 4s：避免在 host 启动的 apply 阶段就去触发 Loader 重算。定义同时写进 `profiles/<profile>/ui-tweaks/presets/ptc-ops.json`（灾难恢复用，可手工对照）。
 - 迁移 dsh-ops 时必须同时清掉 profile patch 里 `- id: dsh-ops-shell` / `dsh-ops-file`（`name: dsh-ops/shell`、`dsh-ops/file`）两条 insert 行：它们不随 bundle 停用而消失，包一旦卸载/被门禁挡住就是悬空引用——这是本机「会话消失、工作区无法新建会话」那次崩溃的直接嫌疑。
 - 退化路径：没有 `configEditor` 的旧版 DSH 退回 `agentPresets.register()`（此时预设随插件生命周期，卸载即消失），并 `console.warn` 说明。任何失败都只 warn，不拖垮其它模块。
+- **迁移已完成（2026-12-28）**：id 从 `ops-ptc` 改为 `ptc-ops`（显示名保持「PTC 模式（OPS）」）；profile patch 行 `preset-ptc-ops`、`selectedDefault: ptc-ops`、`preset-seeded.json`、`ui-tweaks/presets/ptc-ops.json`、28 个会话文件全部同步。用 Electron node v24 逐帧重打包并验证（帧数/行数/解压内容与原始备份逐行比对），用户重启后确认正常；`%TEMP%` 迁移备份已按约定清理，`ptc-ops-migration-*` 不再存在。
 - **改会话头里的 `agentPreset`（`ops-ptc` → `ptc-ops`）会丢数据，按下面的来（2026-12-28 两次事故）**：`<DSH_HOME>/sessions/<workspace>/<id>/session.v4.jsonl.zstd` 是**多帧拼接 zstd**——
   1. **第一帧必须恰好是一行 header JSON + `\n`**（DSH 读取时校验 `first frame is not exactly one header line`），后续帧放事件批；写帧用 `{ params: { [zlib.constants.ZSTD_c_checksumFlag]: 1 } }`，不开 contentSizeFlag。
   2. **不要用系统 node 的 `zlib.zstdDecompressSync` 处理会话文件**：本机系统 node 是 v22.23.1，对多帧 zstd **只解出第一帧**（11MB 的会话只返回 204 字节的 header）；替换字段后再压缩写回就成了 ~170 字节的「只剩头」文件，整个会话被静默截断，而用同一个 node 的「解压无异常、0 个旧引用」自检根本发现不了。要用 Electron 自带 node v24（`ELECTRON_RUN_AS_NODE=1 "E:\tools\DeepSeek Harness\DeepSeek Harness.exe" script.cjs`）或流式 `createZstdDecompress`，并**断言解压后的总字节数 / 行数**（不能只看「没报错」）。
@@ -284,13 +285,19 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 ## 待办
 
-- [ ] 入口按钮常驻侧栏 `sidebar.footer.action`（有更新时加角标）。
-- [x] i18n —— **已完成**（2026-12-28）：中英双语，覆盖全部用户可见界面（模块 3/5/5b/14/15/16/18/20），DICT 293 个 key。未翻译的只有 console 与诊断日志（不面向用户）。详见下方「i18n」小节。
-- [x] registry 对齐 —— 已做（提交 `56b7558`，build `0.7.0-20261228-1449`）：兜底查版本改按 `pluginManager.registries()` 的源列表依次尝试，不再写死 npmjs。
-- ~~`pendingBuilds` 的「允许脚本并重试」入口~~ —— 用户判定「多余的不必做」（2026-12-28）；撞上构建脚本拦截时按现有提示去官方插件页授权。
-- [x] 窗口记忆「零闪现」—— **不做**（2026-12-28）：该方案需要新增一个常驻后台 watcher 进程，对一个**公开发布**的 npm 包（`@nimoxie/dsh-ui-tweaks`，已发布 34 个版本、MIT）不可接受 —— 常驻、隐藏、写盘、要求用户给安全软件加白名单，行为模式与木马无异。保持现状：位置与大小会记住并在下次启动恢复，代价只是启动时有一次位置跳变。
-- [ ] 「完整会话」搜索档（已整体移除）待重新设计：要的是「宿主查全部命中 + 客户端只 loadThrough 到最早命中处并定位」；之前长期卡在闪动/总数/卡顿，重新实现前先设计好加载与定位的时序（不要边加载边定位）、取消机制，以及大历史下的性能预算。**已搁置**（2026-12-28，用户决定）：已做过上百轮仍未找到合理方案，暂不再尝试。
-- [x] 自绘滚动条拉到顶部后，鼠标经过上半部分误触发加载更早 —— 已修（2026-12-28，build `0.7.0-20261228-1351`，滚动条逻辑自 1338 起未变）：盾在松手后**保持**到离开顶部加载区/滚轮/手动加载；拖到顶停住不自动加载，悬停不再触发；手点「加载更早」和滚轮仍正常。Web GUI 真机验证见 COMPAT。
+**未完成（待决定 / 待做）**
+
+- [ ] **官方插件预发布版本检测与更新** —— 根因已查明，待实现（Timeline `tree-e3e72ac0b93dd591` / `official-plugins`）。
+- [ ] **「完整会话」搜索档重新设计** —— **已搁置**（2026-12-28 用户决定）：已做过上百轮仍未找到合理方案，暂不再尝试。要的东西：宿主查全部命中 + 客户端只 loadThrough 到最早命中处并定位；重新实现前先设计好加载/定位时序（不要边加载边定位）、取消机制、大历史下的性能预算。
+
+**已结束 / 不做（2026-12-28）**
+
+- i18n：已完成（293 key，覆盖模块 3/5/5b/14/15/16/18/20，中英双语）。
+- registry 对齐：已完成（兜底查版本按 `pluginManager.registries()` 的源列表依次尝试，不写死 npmjs）。
+- 自绘滚动条误触发加载更早：已修（拖到顶停住不加载，悬停不触发）。
+- 入口按钮常驻侧栏：不做（用户判定不需要额外按钮）。
+- `pendingBuilds` 的「允许脚本并重试」入口：不做（多余）。
+- 窗口记忆「零闪现」：不做（需常驻 watcher，公开 npm 包不可接受）。
 
 ## 发布
 
