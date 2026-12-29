@@ -181,7 +181,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 ### 内置全文会话搜索（模块 18，`features.globalSearchShortcut`）
 
-- v0.6.0 起自研，**不依赖 `@ryuu-64/dsh-find-all`**：不调用它的命令，也不按 aria-label 点它的侧栏按钮。命令仍是 `ui-tweaks.global-search`，默认只在 desktop 三平台绑 Ctrl+Shift+F（`regions: page/editable`）；快捷键服务晚就绪时仍用 inject + 轮询兜底。
+- v0.6.0 起自研。命令仍是 `ui-tweaks.global-search`，默认只在 desktop 三平台绑 Ctrl+Shift+F（`regions: page/editable`）；快捷键服务晚就绪时仍用 inject + 轮询兜底。
 - 数据通路：客户端面板 → `POST /api/ui-tweaks/search {query, offset, sessionIds?}`（回环、仅 POST、0.7.0 起 body 上限 256KB 以容纳多选 id 数组）→ `lib/search.js` 的 `searchSavedSessions` → 官方 `sessionQuery` 的**公开读方法**：`listSessions()`（候选：有字符串 cwd、`origin !== 'subagent'`，并按 `workspaceRegistry.archivedSessionIds` 排除归档）→ `readTitle()`（缺则 `readTitleSnapshot()`；标题命中）→ `filterEvents(id, [{kind:'type',values:['user/message','assistant/message']},{kind:'text',text:query}])`（正文命中 + 摘要）。不读数据库/日志、不建索引、不需要 FTS 后端、不落盘、不写日志。
 - 语义：与官方 `compileSessionTextFilter` 同——查询整串按空白切词后作为**字面量**匹配（元字符转义），词间 `\s+`，`iu` 大小写不敏感；不是任意顺序多词、不是正则/模糊。用户消息接受 `current`/`shadowed`；助手消息只接受 `current`（排除重试留下的旧回复）。摘要把空白折成单空格并回传 `hlStart/hlEnd` 给面板画 `<mark>`。`readTitle` 的三种形状都容忍。
 - 预算与状态：单页最多 40 条；每个候选人之前检查 1.5s 软时间预算、`signal`；没扫完/结果满都返回 `{scanned,total,hasMore,truncated,budgetHit,partial,complete}`，面板给「继续搜索」（带 `offset=scanned` 再请求；候选每次重列，期间变化允许轻微漂移）。单会话 `readTitle`/`filterEvents` 抛错只计入 `failed`（面板说「N 个会话读取失败，结果可能不全」）；`listSessions` 抛错 → `list-failed`；查询 trim 后 1..200 个 UTF-16 单元，空/超长 → `invalid-query`（400）。没有 `sessionQuery` 或缺 `listSessions`/`filterEvents`/`readTitle` 任一 → `unavailable`（200 + ok:false；面板显示「搜索不可用」，其它模块照常）。
