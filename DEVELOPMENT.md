@@ -295,7 +295,6 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 **未完成（待决定 / 待做）**
 
 - [ ] **「完整会话」搜索档重新设计** —— **已搁置**（2026-12-28 用户决定）：已做过上百轮仍未找到合理方案，暂不再尝试。要的东西：宿主查全部命中 + 客户端只 loadThrough 到最早命中处并定位；重新实现前先设计好加载/定位时序（不要边加载边定位）、取消机制、大历史下的性能预算。
-- [ ] **评估是否改用官方 `sessionSearch` 服务**（待讨论）：DSH 有独立的会话搜索服务 `ctx.sessionSearch`，支持 6 个字段（title / prompt / response / thinking / tool-call / tool-result）+ SQLite 索引，官方侧边栏「搜索会话」用的就是它（快捷键 Cmd+K）。我们模块 18 用的是 `sessionQuery.filterEvents`（只搜标题 + 用户/助手正文）。两者约 80% 重复。若改用 `sessionSearch`：能搜 thinking/tool、可能更快；但会失去「多会话选择」「空白会话过滤」「搜索预算」三个独有特性，且需处理「服务可用但索引未建好」的降级。**结论待定**（用户 2026-12-29 要求先记下来再讨论）。
 
 **已结束 / 不做（2026-12-29 更新）**
 
@@ -309,6 +308,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - `pendingBuilds` 的「允许脚本并重试」入口：不做（多余）。
 - 窗口记忆「零闪现」：不做（需常驻 watcher，公开 npm 包不可接受）。
 - 未答提问的「待答」入口：不做（用户 2026-12-29 决定先观察）—— 侦察纠正了最初的判断：提问卡片不在消息流里，而是挂在底部 composer 区（`conversation.composer` 槽，答完即卸载；答过的题以只读气泡 `[data-question-reply]` 永久留在历史流），所以「被回复顶开、翻不到」不成立。另外官方已覆盖：侧边栏会话列表会显示 `status.waitingAnswer`（「等待回答」/ compact 形式「待回答」），且公开数据源 `ctx.get("uiSession").pendingInteractions.getSnapshot()` 跨会话可读到 `kind`（approval / plan-review / question）。`data-question-scroll` 与滚动无关（是答题区 focus-hold 标记，用于暂停超时计时），官方无「滚动到卡片」机制可复用。用户遇到真问题再议。
+- 改用官方 `sessionSearch` 服务：不做（2026-12-29 评估）—— 结论是保留 `sessionQuery.filterEvents`。**决定性理由**：`ctx.sessionSearch` 由 `@deepseek-ai/dsh-session-search-sqlite` 提供，查 npm registry 的 `@deepseek-ai/dsh-base` 版本历史，该依赖**只在 0.4.0-alpha.2 起存在**（0.2.x / 0.3.x 全部没有），而本插件 `dsh.engines.dsh` 声明的是 `>=0.2.0-rc.1 <0.4.0`、COMPAT.md 只在 0.3.0-rc.5 真机验收过——迁移等于宣布放弃现有全部支持版本。其余论据：现有实现在 0.3.0-rc.5 已验收通过，用户未抱怨慢；官方优势（FTS5 trigram 索引、BM25 风格权重排序、snippet/highlights、workspace/cwd/时间/seq 多维过滤、capabilities 探测、unavailable 优雅降级、增量索引 + warmup）主要集中在速度与排序，而我们有 1500ms 时间预算兼底；混合方案（0.4 用官方 + 旧版回退）要维护双代码路径，且只能在单台 0.4.0-rc.1 上测。**服务现状**：本机 DSH `0.4.0-rc.1` 的 `dsh-base/cordis.patch.yml` L182 默认挂载该服务（`warmup: false`），索引文件在 `%DSH_HOME%/cache/session-search/*.sqlite`（本机 225MB，当日仍在增量更新），确认可用。**宿主任意绕过 host 层限制**：`dsh-api-session-controller` 的 `searchStream` 硬编码 `requireCwd: true`、`origins: [null, "rewind"]`、`limit: 20`，多会话白名单 `includeSessionIds` 在服务层有但 host 层不暴露；插件有宿主代码（`lib/index.js`），可绕过 host 直连 service。**触发重评条件**：用户抱怨大历史下搜索慢/不全，或插件正式支持 DSH 0.4.0。
 
 ## 发布
 
