@@ -296,7 +296,18 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 - [ ] **「完整会话」搜索档重新设计** —— **已搁置**（2026-12-28 用户决定）：已做过上百轮仍未找到合理方案，暂不再尝试。要的东西：宿主查全部命中 + 客户端只 loadThrough 到最早命中处并定位；重新实现前先设计好加载/定位时序（不要边加载边定位）、取消机制、大历史下的性能预算。
 - [ ] **评估是否改用官方 `sessionSearch` 服务**（待讨论）：DSH 有独立的会话搜索服务 `ctx.sessionSearch`，支持 6 个字段（title / prompt / response / thinking / tool-call / tool-result）+ SQLite 索引，官方侧边栏「搜索会话」用的就是它（快捷键 Cmd+K）。我们模块 18 用的是 `sessionQuery.filterEvents`（只搜标题 + 用户/助手正文）。两者约 80% 重复。若改用 `sessionSearch`：能搜 thinking/tool、可能更快；但会失去「多会话选择」「空白会话过滤」「搜索预算」三个独有特性，且需处理「服务可用但索引未建好」的降级。**结论待定**（用户 2026-12-29 要求先记下来再讨论）。
-- [ ] **对话提问未被及时看到会过期，优化体验**（待调研）：用户在对话中提出的提问（ask-user-question 类型的待答项）如果没有在有效期内被看到/回答就会过期失效，用户希望改进这个体验。待查：过期时长由谁定义、能否延长或取消、过期后能否恢复、有无「重新发起」的轻量入口、过期提示是否足够醒目。
+- [ ] **未答提问容易被历史淹没，加一个「待答」入口**（待实现，方案已定）：用户实际遇到的是「提问时没第一时间看到，回头在长对话里找不到」，不是真的过期失效。
+  - **机制侦察结论**（读 `@deepseek-ai/dsh-user-questions` + `dsh-tool-ask-user` + `dsh-client-ui-user-questions` 源码）：
+    - 两种模式：`legacy`（默认，`ask()` 阻塞等待，**永不过期**）与 `timed`（`askTimed()`，默认 120 秒，`-1` 无限）。配置在 preset 的 `tool-ask-user` 行：`config: { mode: timed, timeout: 120 }`。
+    - 过期**不丢问题**：转为 `pending`，模型转去干别的，问题仍可回答，卡片文案 `Work continued — you can still answer`。另有 `holdTimeout` 永久取消过期（Web 卡片有 `Take time` 按钮），且会话在主视图可见时客户端自动 hold。
+    - 我们两个 profile（`desktop/cordis.patch.yml` L393、web profile）的 `tool-ask-user` 都**没配 `mode: timed`**，即当前是 legacy，**不会过期**。所以真问题是「看不见」。
+    - 公开 session projection `userQuestions` 提供 `active`（open/continued）与 `settled` 两组；**但只有 timed 模式进 projection**，legacy 不进。卡片 DOM 有 `data-question-key`、`data-question-scroll`。
+    - 我们已占用官方槽位 `conversation.session.header.utilities`（对话页标题栏右侧按钮组，见 L3417/L3529）。
+  - **方案 A（首选）标题栏「待答」角标**：挂 `conversation.session.header.utilities`，有未答提问时显示一个带数量的按钮，点击滚动并高亮到第一个未答卡片（用 `data-question-key` 定位）。
+  - **方案 B** 会话顶部吸顶提示条：未答时在对话区顶部固定一条「有 N 个待答问题」，点击跳转。
+  - **方案 C** 切回会话时若有未答提问自动滚动到该处 + 轻提示。
+  - **关键前置**：因为 legacy 不进 projection，**不能只依赖 projection**，需以 DOM 扫描（找未答卡片）为主、projection 为辅（timed 模式下两者一致）。实现前先确认卡片在 DOM 里的稳定选择器与「未答」的判定条件。
+  - **待确认**：卡片被模型回复顶开后是否仍在 DOM；批量多题时如何聚合计数。
 
 **已结束 / 不做（2026-12-29 更新）**
 
