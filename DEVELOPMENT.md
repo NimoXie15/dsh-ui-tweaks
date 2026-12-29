@@ -82,6 +82,13 @@
 - **版本门禁**：取法与官方判定同序 —— `dsh.engines.dsh` → 顶层 `engines.dsh`（有任何一个就只看它）→ 否则 `peerDependencies` 里**所有** `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-*` 都要满足。`meetsDsh()` 支持 `||` 分支（任一分支的 AND 子句全满足即通过），无法解析返回 `null`（不拦）；文案由 `dshRequirementText()` 生成。目标版本判为不满足 → 行状态 `dsh`，`enqueue` 直接拒绝、**连卸载都不做**（0.3.0 上 find-all 曾因旧门禁读不到这类 peer 被卸了却装不回来）。
 - **更新结果要认 `application`**（0.3.x）：安装结果的 `application` 是 `applied`（热重载已生效，多数情况）或 `restart-required`（要重启，带 `restartReason`：no-hmr / package-moved / host-module / unmanaged-plugin / module-comparison）。`applied` 的行落 `current`、不进待重启名单、横幅说「已生效」不催重启；`restart-required` 的行落新状态 `restart`（标签「重启生效」+ why 里写原因）、记进 `updatedRestartReasons`，只有它们才让横幅/重启弹窗说「需重启后生效」。认不出的 `application` 仍走原来的 `unknown` 路径（不猜、不催重启）。不要把两者混成一句「重启后生效」——那会让用户在热重载已经生效的情况下白重启一次。
 - 「Auto review」提醒条只读检测（含 `auto` 预设的驻留会话），不写设置、不拦操作。
+- **pnpm 的 `minimumReleaseAge` 门禁会阻塞整个 profile（2026-12-29 实测）**：pnpm 在执行 install/remove 前会校验**整个 `pnpm-lock.yaml`**（本机 141 条包条目），只要有一条的发布时间 < 24 小时，**整个操作失败**（`ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`，报错里写的是那条未成熟条目，不是你要装的那个包）。两条路径要分清：
+  - **解析**：显式 `name@版本` 会自动写进 `minimumReleaseAgeExclude` 并照常安装 —— 这是官方 `checkRegistryUpdate` 返回 `saveExact: true` 的原因；
+  - **门禁**：校验磁盘上已有 lockfile，任一未成熟条目 → 全部失败，**写精确版本也救不了**。
+  读 `installBundle(spec, options)` 源码确认：官方**没有任何绕过手段**，官方插件页遇到同样情况会报一样的错。
+  - 事故记录：更新 `dsh-cost-meter` 失败，真凶是 `dsh-context@0.101.3`（发布于 07:54Z，仅比报错早 11 分钟，但已被写进 lockfile 与 node_modules）。等它满 24h（次日 07:54Z）后自动解除，期间所有插件的 install/remove 都会失败。
+  - 插件侧能做的只有「选版本」：`fetchLatestFromHost` 现在会跳过未满 24h 的版本，选「已过冷静期的最高版本」（提交 `30f5e53`）。这避免了「推荐未成熟版本」，但**解决不了 lockfile 门禁**。
+  - 手动解法：往 profile 的 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 加 `包名@版本`（改前先备份）。
 
 ### 动画修复（模块 4）
 
@@ -289,6 +296,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 - [ ] **官方插件预发布版本检测与更新** —— 根因已查明，待实现（Timeline `tree-e3e72ac0b93dd591` / `official-plugins`）。
 - [ ] **「完整会话」搜索档重新设计** —— **已搁置**（2026-12-28 用户决定）：已做过上百轮仍未找到合理方案，暂不再尝试。要的东西：宿主查全部命中 + 客户端只 loadThrough 到最早命中处并定位；重新实现前先设计好加载/定位时序（不要边加载边定位）、取消机制、大历史下的性能预算。
+- [ ] **「冷静期未成熟条目」导致全 profile 更新被拒的自助提示**（可选）：面板在报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` 时，把「哪条 lockfile 条目未成熟、何时解除」直接显示出来（现在只透传 pnpm 原文）。
 
 **已结束 / 不做（2026-12-28）**
 
