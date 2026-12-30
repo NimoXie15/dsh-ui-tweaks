@@ -67,7 +67,10 @@
 - **「能看到更新」和「能装上更新」走两条不同的路**：`listVersions` 跑的是 `pnpm view <包> versions --json`，只读 registry、不读 lockfile → 永远不被门禁拦；`installBundle`/`removeBundle` 跑 `pnpm install`/`remove`，先校验整个 lockfile → 被门禁拦。所以面板和官方页面都能显示新版，点下去都会失败。实测（2026-12-28）：`pnpm view dsh-cost-meter versions` exit 0；`pnpm install --lockfile-only --dry-run` 报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` exit 1。
 - **门禁期间任何更新都做不了，且不是我们或官方页面的问题**：整个 DSH 里没有任何代码写 `minimumReleaseAgeExclude`，官方没有自助豁免机制。卸载失败时我们只把 pnpm 的**原文**给用户（`policyGateLines()` 摘出 violation 行与包名行），不自己转述、不算到期时刻 —— 报错文本可能是几分钟前产生的，反推窗口不准。
 - 豁免表同包多条时只有**靠前那条生效**（非并集），陈旧条会静默遮蔽新条 → host 的 `normalizeReleaseAgeExcludes()` 收敛成每包一条（结果恒为原条目子集），写前备份、原子替换、写后重读、幂等。
-- **不做冷静期**（0.7.0 起，以官方逻辑为准）：官方插件页不检查 `minimumReleaseAge`，只看版本号；且我们用精确版本 spec，pnpm 会自动写豁免并照常安装。冷却期状态 / 拦截与「强制更新」整套（含 host 的 `precheck-exempt` / `force-exempt` / `schedule-exempt-cleanup` 三条路由与清理定时器）已删除，只留 `normalize-excludes` 归并。
+- **双候选选版本（2026-12-30 定稿）**：选「已过冷静期的最高版本」作默认安装目标，同时把真正的最新版一并带回。若还有更新的版本在冷静期，面板说明行给一个「仍要更新」入口（`forceupd`，点击装未成熟版）。**不用「只看版本号」的纯官方策略，也不用「跳过未成熟版本」的旧策略** —— 前者会让用户看到最新版却装不上（pnpm 门禁锁整个 profile），后者会漏报能装的更新（`@linxin666/dsh-session-archive` 0.4.43 发布 9h 被我们过滤，面板报「已是最新」，而官方页能装）。
+  - 核心函数 `pickMatureCandidates(list)` 返回 `{version, publishedAt, prerelease, newestVersion, newestPublishedAt, hasMatureAlternative, noMature}`；`hasImmatureNewer(row)` 判定「还有未成熟的新版」（**不依赖行状态**，因为已装版本正好等于成熟版时 `newerState` 会判 `current`）。
+  - **按 DSH 更新渠道选版**（2026-12-30）：host 新增 `GET /api/ui-tweaks/dsh-channel`，从 `resources/app-update.yml` 读 `channel`（`stable` / `alpha` / `rc`），渠道基准版本取 npm `@deepseek-ai/dsh` 的 `dist-tags`（`stable→latest`、`alpha→alpha`、`rc→next`），本机版本比 dist-tags 还新时用本机更准。客户端 `meetsChannel()` / `meetsChannelAll()` 用渠道基准判兼容，`filterCandidatesByChannel()` 拿 registry 完整文档逐版本筛掉「要求 > 渠道基准」的（**全被筛掉时不筛**，退回原候选）。说明行提示「已按 stable 渠道限制选版（DSH ≤ 0.4.0-rc.2）；更高版本要求更新的 DSH」。
+  - 为什么需要渠道：跑 stable 的用户（本机 `0.4.0-rc.2`）看到一堆「版本不符」，因为插件有 `0.4.1-alpha.1` 这种为 alpha 渠道准备的版本（要求 DSH ≥ `0.4.1-alpha.1`）—— 那不是 stable 用户该装的版本。
 - **版本比对走官方 `listVersions`**（0.7.0 起）：`ctx.remote.pluginManager.listVersions(name, {})` 返回全部版本（含预发布），每个版本自带 `bundle` / `deprecated` / `incompatible`（后者就是「与当前 DSH 不兼容」，官方已算好）。筛法同官方 `updateCandidate`，但**不排除 prerelease**。拿不到该接口时退回 registry `/latest`。比对**限并发 4 路**，每个查完立刻刷 UI（官方是串行但逐个 patch，用户看到的是「陆续出现」）。
 - **更新 = 原地覆盖优先**：HMR 运行时 `installBundle` 对已装包必报 `already-installed`（判据是包名在 profile 依赖里，与版本无关）→ 退回 `removeBundle` → `waitBundlesGone()`（10s 上限，400ms 间隔）→ `installRetrying()`（3 次 × 1.5s）。**装新版失败时用 `name@卸载前版本` 装回**（0.7.0 起对齐官方 `updateBundle` 的 `restore` 步骤；此前没有回滚，新版装不上插件就丢了），返回 `restored` / `restoreError` 供上层提示。`unknown` 不回滚，改为复查并尽量装回。桌面端还会把失败包成 `{ok:true, value:{application:"failed", error}}`，判定必须看 `application`，不能只看 `ok`。
 - **两步前先验来源**：`preflight-source` 查 registry 目标版本存在且 tarball 可下载（`Range: bytes=0-0`），失败**不卸载**，落「更新失败」+ 悬停技术原因；host 未重启时按「无法预检」放行。
@@ -87,7 +90,7 @@
   - **门禁**：校验磁盘上已有 lockfile，任一未成熟条目 → 全部失败，**写精确版本也救不了**。
   读 `installBundle(spec, options)` 源码确认：官方**没有任何绕过手段**，官方插件页遇到同样情况会报一样的错。
   - 事故记录：更新 `dsh-cost-meter` 失败，真凶是 `dsh-context@0.101.3`（发布于 07:54Z，仅比报错早 11 分钟，但已被写进 lockfile 与 node_modules）。等它满 24h（次日 07:54Z）后自动解除，期间所有插件的 install/remove 都会失败。
-  - **插件侧能做的只有「选版本」——只看版本号**（对齐官方插件页的 `updateCandidate`：有 bundle、未标不兼容、非 deprecated；预发布也照常给，用户要求能检测）：**不因发布未满 24h 而隐藏更新**。曾这样做（提交 `30f5e53`，选「已过冷静期的最高版本」），实为缺陷——安装用精确版本 spec，pnpm 会自动写 `minimumReleaseAgeExclude` 并照常放行，根本能装，藏更新就是假阴性（提交 `9ca06fe` 已撤销）。未成熟版本只在面板上标「冷静期中」标签 + 「安装时会自动豁免门禁」；整个 profile 会不会被门禁卡住，由 host 的 `/api/ui-tweaks/check-policy` 事前预检回答（不跑 pnpm，纯读 lockfile + 查 registry 发布时间）。
+  - **选版本用双候选 + 渠道基准**（2026-12-30 定稿）：默认装「已过冷静期的最高版本」，同时把真正的最新版一并带回；若有更新的版本在冷静期，面板说明行给「仍要更新」入口。**两条极端都不对**：纯官方「只看版本号」会让用户看到最新版却装不上（pnpm 门禁锁整个 profile）；「跳过未成熟版本」（`30f5e53`）会漏报能装的更新（`@linxin666/dsh-session-archive` 0.4.43 发布 9h 被过滤，面板报「已是最新」而官方页能装）。另按渠道基准筛（`0.4.1-alpha.1` 这种 alpha 版不推给 stable 用户）。整个 profile 会不会被门禁卡住，由 host 的 `/api/ui-tweaks/check-policy` 事前预检回答（不跑 pnpm，纯读 lockfile + 查 registry 发布时间）。
   - 手动解法：往 profile 的 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 加 `包名@版本`（改前先备份）。
 
 ### 动画修复（模块 4）
@@ -294,13 +297,20 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 
 **未完成（待决定 / 待做）**
 
-- [ ] **「完整会话」搜索档重新设计** —— **已搁置**（2026-12-28 用户决定）：已做过上百轮仍未找到合理方案，暂不再尝试。要的东西：宿主查全部命中 + 客户端只 loadThrough 到最早命中处并定位；重新实现前先设计好加载/定位时序（不要边加载边定位）、取消机制、大历史下的性能预算。
+- [ ] **调研官方如何做到「全量搜索 + 精准定位」**（待调研，2026-12-30 改写）—— 之前「完整会话」搜索档搁置（2026-12-28），卡在**滚动定位**上：宿主能查全部命中，但客户端加载到命中位置并滚过去这一步反复做不到稳定。DSH 0.4.0+ 有官方 `ctx.sessionSearch`（FTS5 索引）且 `searchSession` 的每条命中带 `seq`，官方也有 `loadThrough(seq)`，理论上能闭环，但**没验证过 seq 语义是否同一套**。
+  - **要查的问题**：
+    1. 官方侧边栏「搜索会话」点击结果时，是怎么从「命中的 seq」跳到会话里那一处的？它调了什么 API（`loadThrough`？还是别的）？
+    2. `searchSession` 返回的 `seq` 与 `loadThrough(seq)` 接受的 `seq` 是不是同一套语义（会话日志序号 vs 别的编号）？
+    3. 加载过程中怎么处理「加载到一半用户又操作」的取消与竞态？
+    4. 超长会话（几十万事件）下的性能策略是什么？分批？还是全部预加载？
+  - **查法**：读 `@deepseek-ai/dsh-client-ui-workspace`（侧边栏搜索结果点击逻辑）、`dsh-api-session-controller`（`loadThrough` 实现）、`dsh-client-ui-chat`（渲染与滚动定位）。asar 内读文件：`$env:ELECTRON_RUN_AS_NODE='1'` + `& 'E:\tools\DeepSeek Harness\DeepSeek Harness.exe' <脚本>`。
+  - **产出**：官方方案的完整时序图 + 我们能复用哪些 + 不能复用的要自己补哪些。
 
 **已结束 / 不做（2026-12-30 更新）**
 
 - 「冷静期未成熟条目」自助提示：已完成（`cc0f83c`）—— 报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` 时，在 pnpm 原文后面补一句中文：哪个包卡住、发布于何时、何时满 24h、这期间整个 profile 都不能操作（跟要更新的包无关）。纯展示，无预检、无写配置。
 - 官方插件预发布版本检测与更新：已完成（`f823700` + `4722d20` + `ee346b4`）—— 面板现在显示 20 行（11 第三方 + 6 官方连接器 + 3 本地链接），按包名字典序；DSH 自带组件与官方按需包已按 `availability` + 官方隐藏名单排除。
-- pnpm `minimumReleaseAge` 门禁：插件侧曾加「冷静期预过滤」（`30f5e53`，只选已过 24h 的最高版本），后撤销（`9ca06fe`，选版本只看版本号，未成熟只标「冷静期中」）；机制与「官方也无法绕过」已记入「更新检查（模块 3）」小节（`21c2675`）。lockfile 里已有未成熟条目时只能等它满 24h，或手动加 `minimumReleaseAgeExclude`。
+- pnpm `minimumReleaseAge` 门禁：选版本策略经三次迭代后于 2026-12-30 定稿 —— ① `30f5e53` 跳过未成熟版本（漏报能装的更新）→ ② `9ca06fe` 只看版本号（看到最新版却装不上）→ ③ 双候选（默认装成熟版 + 未成熟版给「仍要更新」入口）+ 渠道基准筛。机制与「官方也无法绕过」已记入「更新检查（模块 3）」小节（`21c2675`）。lockfile 里已有未成熟条目时只能等它满 24h，或手动加 `minimumReleaseAgeExclude`（**裸包名比精确版本更持久**：精确版本每次升级都会失效，裸包名对所有版本生效）。
 - i18n：已完成（293 key，覆盖模块 3/5/5b/14/15/16/18/20，中英双语）。
 - registry 对齐：已完成（兜底查版本按 `pluginManager.registries()` 的源列表依次尝试，不写死 npmjs）。
 - 自绘滚动条误触发加载更早：已修（拖到顶停住不加载，悬停不触发）。
@@ -309,7 +319,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 窗口记忆「零闪现」：不做（需常驻 watcher，公开 npm 包不可接受）。
 - 未答提问的「待答」入口：不做（用户 2026-12-29 决定先观察）—— 侦察纠正了最初的判断：提问卡片不在消息流里，而是挂在底部 composer 区（`conversation.composer` 槽，答完即卸载；答过的题以只读气泡 `[data-question-reply]` 永久留在历史流），所以「被回复顶开、翻不到」不成立。另外官方已覆盖：侧边栏会话列表会显示 `status.waitingAnswer`（「等待回答」/ compact 形式「待回答」），且公开数据源 `ctx.get("uiSession").pendingInteractions.getSnapshot()` 跨会话可读到 `kind`（approval / plan-review / question）。`data-question-scroll` 与滚动无关（是答题区 focus-hold 标记，用于暂停超时计时），官方无「滚动到卡片」机制可复用。用户遇到真问题再议。
 - 改用官方 `sessionSearch` 服务：不做（2026-12-29 评估）—— 结论是保留 `sessionQuery.filterEvents`。**决定性理由**：`ctx.sessionSearch` 由 `@deepseek-ai/dsh-session-search-sqlite` 提供，查 npm registry 的 `@deepseek-ai/dsh-base` 版本历史，该依赖**只在 0.4.0-alpha.2 起存在**（0.2.x / 0.3.x 全部没有），而本插件 `dsh.engines.dsh` 声明的是 `>=0.2.0-rc.1 <0.4.0`、COMPAT.md 只在 0.3.0-rc.5 真机验收过——迁移等于宣布放弃现有全部支持版本。其余论据：现有实现在 0.3.0-rc.5 已验收通过，用户未抱怨慢；官方优势（FTS5 trigram 索引、BM25 风格权重排序、snippet/highlights、workspace/cwd/时间/seq 多维过滤、capabilities 探测、unavailable 优雅降级、增量索引 + warmup）主要集中在速度与排序，而我们有 1500ms 时间预算兼底；混合方案（0.4 用官方 + 旧版回退）要维护双代码路径，且只能在单台 0.4.0-rc.1 上测。**服务现状**：本机 DSH `0.4.0-rc.1` 的 `dsh-base/cordis.patch.yml` L182 默认挂载该服务（`warmup: false`），索引文件在 `%DSH_HOME%/cache/session-search/*.sqlite`（本机 225MB，当日仍在增量更新），确认可用。**宿主任意绕过 host 层限制**：`dsh-api-session-controller` 的 `searchStream` 硬编码 `requireCwd: true`、`origins: [null, "rewind"]`、`limit: 20`，多会话白名单 `includeSessionIds` 在服务层有但 host 层不暴露；插件有宿主代码（`lib/index.js`），可绕过 host 直连 service。**触发重评条件**：用户抱怨大历史下搜索慢/不全，或插件正式支持 DSH 0.4.0。
-- 更新面板的「冷静期预过滤」：已撤销（2026-12-30）—— 曾在选版本时跳过发布未满 24h 的版本，理由是「装上去也过不了 pnpm 门禁」。实际是缺陷：① 安装用精确版本 spec，pnpm 会自动写 minimumReleaseAgeExclude 并放行，根本能装；② 官方插件页完全不查成熟度（`updateCandidate` = `versions.find(v => installable(v) && !v.deprecated && !v.prerelease)`），我们比官方更保守；③ 制造假阴性——`@linxin666/dsh-session-archive` 0.4.43 发布 9.2h，被我们过滤后剩下的最高成熟版本正好等于已装版本，面板报「已是最新」，而官方页能正常装。真正的防线是 `/check-policy` 预检（事前算整个 profile 会不会被门禁卡住），不是靠猜。
+- 更新面板的「冷静期预过滤」：已撤销（2026-12-30）—— 曾在选版本时跳过发布未满 24h 的版本，理由是「装上去也过不了 pnpm 门禁」。实际是缺陷：① 安装用精确版本 spec，pnpm 会自动写 minimumReleaseAgeExclude 并放行，根本能装；② 官方插件页完全不查成熟度（`updateCandidate` = `versions.find(v => installable(v) && !v.deprecated && !v.prerelease)`），我们比官方更保守；③ 制造假阴性——`@linxin666/dsh-session-archive` 0.4.43 发布 9.2h，被我们过滤后剩下的最高成熟版本正好等于已装版本，面板报「已是最新」，而官方页能正常装。**但撤销后也不能退回纯官方策略**（用户看到最新版却装不上），最终定稿是双候选 + 渠道基准（见「更新检查（模块 3）」小节）。真正的防线是 `/check-policy` 预检（事前算整个 profile 会不会被门禁卡住），不是靠猜。
 
 ## 发布
 
