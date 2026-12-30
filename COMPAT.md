@@ -8,6 +8,22 @@
 | --- | --- | --- | --- | --- |
 | 0.3.0-rc.5 | 0.6.0 | 2026-12-25 | 见下 | 见下 |
 | 0.3.0-rc.5 | 0.7.0 | 2026-12-25 | 见下 | 见下 |
+| 0.4.0-rc.1 | 0.7.0 | 2026-12-30 | 搜索索引路径 | **未完整验收**：只验了 `ctx.sessionSearch` 可用性与索引查询；插件整体在 0.4.0-rc.1 上未做全量冒烟 |
+
+## 0.4.0-rc.1 × 0.7.0 · 2026-12-30
+
+环境：Windows / DSH `0.4.0-rc.1` / desktop profile `link:` 自仓库。
+
+**验证范围**（仅此，不代表整体兼容）：
+
+- `ctx.get("sessionSearch")` 可用，`capabilities()` 返回 `{enabled:true, indexedFields:[title,prompt,response,thinking,tool-call], maxLimit:100}`。
+- 索引位于 `%DSH_HOME%/cache/session-search/*.sqlite`（本机 216MB，120 个会话 / 118,685 条文档），DSH 启动后由 `dsh-base` 默认挂载的 `session-search-sqlite`（`warmup:false`）维护。
+- 索引查询实测：`cjk_fts MATCH` 约 0.3 ms；同一份语料用 `docs.text LIKE` 全表扫描 92–115 ms。对照旧路径（逐会话 `sessionQuery.filterEvents`，每次 `corpus.load` 无缓存）全量约 2.5 秒、单会话峰值可能 600MB。
+
+**未验证**：
+
+- 插件其余模块（更新面板、调宽条、查找条、预设、配置面板等）在 0.4.0-rc.1 上均未做冒烟。
+- `engines.dsh` 已放宽到 `<0.5.0`，但这是「允许安装」的门禁放宽，**不等于兼容证明**。0.4.0 正式发布前不承诺完整支持。
 
 ## 0.3.0-rc.5 × 0.7.0 · 2026-12-25
 > 注：本节较早的「完整会话」档验证记录（`loadThrough(1)` / `session-find`）对应已删除的功能；用户要求整体移除该档及其宿主查询链路（2026-12-28），历史记录仅作存档。
