@@ -93,6 +93,7 @@
   - 事故记录：更新 `dsh-cost-meter` 失败，真凶是 `dsh-context@0.101.3`（发布于 07:54Z，仅比报错早 11 分钟，但已被写进 lockfile 与 node_modules）。等它满 24h（次日 07:54Z）后自动解除，期间所有插件的 install/remove 都会失败。
   - **选版本用双候选 + 渠道基准**（2026-12-30 定稿）：默认装「已过冷静期的最高版本」，同时把真正的最新版一并带回；若有更新的版本在冷静期，面板说明行给「仍要更新」入口。**两条极端都不对**：纯官方「只看版本号」会让用户看到最新版却装不上（pnpm 门禁锁整个 profile）；「跳过未成熟版本」（`30f5e53`）会漏报能装的更新（`@linxin666/dsh-session-archive` 0.4.43 发布 9h 被过滤，面板报「已是最新」而官方页能装）。另按渠道基准筛（`0.4.1-alpha.1` 这种 alpha 版不推给 stable 用户）。整个 profile 会不会被门禁卡住，由 host 的 `/api/ui-tweaks/check-policy` 事前预检回答（不跑 pnpm，纯读 lockfile + 查 registry 发布时间）。
   - 手动解法：往 profile 的 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 加 `包名@版本`（改前先备份）。
+- **HMR 重载 / 卸载后旧实例立即作废（2027-01-02）**：更新面板的状态（rows / busyName / queue / updated* / enable*）全在 `installPluginUpdates` 闭包里，而本插件 `lib/client.js` 被 HMR 500ms 轮询热载 → 编辑 client.js 若正好有插件在更新，旧实例的安装 Promise 永不返回（remote 随旧 ctx 失效），watchdog 与迟到回调还会按同一 DOM id 把旧状态画进新实例的面板（真机：`dsh-cost-meter` 更新中撞上 HMR，面板永远「正在更新」、点「启用已更新的插件」无反应、点重新检查又被旧实例盖回去）。现在每个实例带 `alive` 标记：新实例开头调旧实例的 `window.__DSHUIW_UPDATES_CLEANUP__`（首行 `alive = false` 再摘三处 DOM）；`onDispose` 同样置 false 并停 `busyWatchdog`；`emit` / `paint` / `panelWrap` / `checkNow` / `enqueue` / `pump` / `releaseBusy` / `startOne` / `finishOne` / `enableUpdated` / `mount` 与 watchdog 回调开头 `if (!alive)` 早返（`panelWrap` 返 null，`paint` 判空）。`bindPmEvents` 里 `root.$on(...)` 的返回值若是函数则收集、`onDispose` 里调用。取舍：已发出的那次安装仍在宿主侧跑完（磁盘结果是对的），但旧实例不再驱动队列，剩下没装的项重新检查后仍显示「有新版本」，再点一次即可。
 
 ### 动画修复（模块 4）
 
@@ -192,7 +193,18 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
 - 能力探测与解耦：不按版本号判断，host 在每次请求时 `ctx.get('sessionQuery')` 并 `typeof` 检查；`workspaceRegistry` 取不到就不排除归档。返回值只用普通 JSON；客户端 `seq` 递增丢弃晚到的旧回包；`res.on('close')` 时 abort（`AbortController` 传给 `listSessions`/`readTitle`；`filterEvents` 官方签名没有 signal，超大单个会话的这次调用无法瞬时打断，只在会话之间检查预算/取消）。查询不持久化，只记住本次页面内存的 `lastQuery`。
 - 界面（原生 DOM，无 React）：`dshuiw-sr-*` 样式（深浅按页面背景亮度 `themeOf()`），输入框 autofocus，Enter 提交，Esc 关，点遮罩关，关闭后把焦点还给打开前的元素；状态区分别呈现：进行中 / 有结果（数量、已扫 x/y）/ 部分（失败数、未扫完）/ 无结果 / 不可用 / 失败 / 超时。点结果调 `uiWorkspace.openSession(sessionId)`（先 `rootCtx.get('uiWorkspace')`，再 `uiWorkspaceService` 兜底）；失败时面板内提示「打不开会话：当前 DSH 未提供 uiWorkspace.openSession」，不静默吞。
 - 只读依赖与失败面：`sessionQuery`（listSessions / readTitle 或 readTitleSnapshot / filterEvents）、`workspaceRegistry.archivedSessionIds`、`uiWorkspace.openSession`、`shortcuts`；官方改方法名/签名或去掉任一服务 → 对应功能降级为可读提示（不抛到 apply 外面）；模块由 `guard("global-search-shortcut", …)` 独立包住，`onDispose` 清掉轮询、已注册命令、打开的面板、CSS。
-- 已知限制：搜 `title / prompt / response / thinking / tool-call`（与官方侧边栏一致；不搜 tool-result、子代理、附件文字）；归档默认排除；大历史要「继续搜索」；点结果只打开会话，不跳消息内位置；不提供多词任意顺序/正则/模糊/拼音。
+- 已知限制：搜 `title / prompt / response / thinking / tool-call`（与官方侧边栏一致；不搜 tool-result、子代理、附件文字）；归档默认排除；大历史要「继续搜索」；点正文命中的结果会打开会话、按需加载历史并滚动到命中处、短暂高亮（~8s）；标题命中只开会话；拿不到轮次或目标行时不滚；不提供多词任意顺序/正则/模糊/拼音。
+
+### 点搜索结果定位到命中处（未发版，验收通过后随 0.7.2 发）
+
+- 背景：官方侧边栏搜索结果点击也只 `uiWorkspace.openSession`（不定位）；官方 `sessionSearch` 每条命中带 `match.seq`（事件日志序号；title 命中为 null）与 `match.field`。`lib/search.js` 两条路径的 item 都透传 `seq` / `field`（索引路径取 `match.seq` / `match.field`，缺失为 `null` / `""`；扫描路径取 `bodyDoc.seq`，field 按 title / user-message→prompt / assistant-message→response 归类）。
+- 客户端（模块 18，`startHitJump` 开头的一串 `hit*` 函数；全 setTimeout 轮询，无 rAF / Promise / async）：点结果 → `openSessionInUi` → `closeSearch` → `seq` 不是有限数字则止（标题命中只开会话）→ 等 `sessions.binding(sid).session` 的 `openState === 'open' && !loadingOlder`（6s）→ 等 `[data-conversation-content][data-conversation-session=sid]`（3s）→ `turnOutline` 投影取最后一个 `entry.seq <= seq` 的 turn（`session.projections.get('turnOutline')`，不行时 `faceOf().getSnapshot()`；拿不到为 null）。
+- 脱开「跟随尾部」：若 `floor - scrollTop ∈ [0,25]`，先持 `historyShield("search-hit")` 盾把 `scrollTop` 上挪 40px、等 650ms（DSH 的 ChatReading 500ms 采样才把 followingTail 置 false；不脱开，loadThrough/展开内容触发的 onResize→followTail 会把视图拽回底）。不在底部不花这 650ms。
+- `hasMore` 时调一次 `session.loadThrough(seq)`（它自己负责翻页），每 50ms 轮询 `[data-chat-turn="N"][data-chat-flow-kind]` 出现，6s 超时；等不到就停住不动。
+- `locateHit`：按 `field` 筛 `data-chat-flow-kind`（response = assistant-step 且 group-part 为 "" 或 response；thinking = assistant-step + group-part=reasoning；prompt = user/steering；tool-call = tool-call），TreeWalker 找文本（整串空白灵活优先，再逐词），跳过按钮/aria-hidden/.katex-mathml 等；整轮找不到文字则落该轮首行；turn 为 null 时**不扫全会话、不滚**（宁可不动）。
+- 滚动：`hidden` 祖先派发 `beforematch` 展开折叠（官方 useSearchableHidden），等行有宽高后按 Range 矩形居中（高命中放上 1/4 处）写 `scrollTop`（持盾，写完 800ms 释放）；`CSS.highlights` 层 `dshuiw-hit`（`ensureCss` 里一行 `::highlight(dshuiw-hit)`）高亮 8s 后删。模块 18 的 `onDispose` 里 token++、清定时器、删高亮、释放盾。
+- 降级：sessions 服务缺失/拿不到 binding 直接不跳；loadThrough 不可用则只在已渲染内容里找；任何一步失败都安静停在会话里，不弹提示。旧 host（item 无 seq）行为不变：只开会话。
+- 验证状态：离线单测 11/11（`lib/search.js` 桩测试：索引 response `seq=12027/field=response`、title `seq=null/field=title`；扫描正文 `seq=42/field=response`、仅标题 `seq=null/field=title`）；**真机 UI 未验**（需完全重启 DSH 后点结果实测）。
 
 ### 搜索面板「选会话」多选下拉（0.7.0，模块 18 内）
 
@@ -294,22 +306,17 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
   - 只用 `#id` 覆盖危险色（`--dsw-alias-label-danger`）与焦点环；尺寸 / 圆角 / 描边全交给官方类名。
 - 0.7.0（再追加，修消失）：**右侧栏打开时滚动条不再消失** —— 官方右侧调宽条在侧栏打开时被压成宽度 0（`left` 还挪到侧栏边界 830），旧 `place()` 因 `hb.width <= 0` 直接 `setHostVisible(false)`。改为按**对话列右缘**算位置：优先 `[data-conversation-content] [data-chat-flow]` 的 `right`，退回 `--dsh-chat-content-width` 公式，再退回调宽条/滚动区右缘；外扩 `COLUMN_INSET = 27`（实测 1112-1085）。真机：侧栏关闭 1098..1112（与旧位置一致），打开 665..679（列右缘 652+13），拖动仍生效（scrollTop 0→1977）。
 - 0.7.1：修 0.7.0 发布后连续踩到的「归并器误删 `minimumReleaseAgeExclude` 条目 → 整个 profile 门禁锁死」一类事故共五处（`d419cff` 竞态误删、`16bcdba` 预发布方向判反 + 重复折叠缺守卫、`1db4250` 不懂 pnpm 合并写法 `pkg@v1 || v2`、`fb89fb6` 重复组只留 newer 把 locked 条目删掉、`de21b8e` 裸名被当「不覆盖 locked」剪掉 + 全旧组 removed 误报）。现行规则见「更新检查（模块 3）」。同时：搜索字段对齐官方 5 个字段（`31d2a34`，之前只搜 3 个）、选版规则统一成 `pickVersionForChannel`（`1b0d602`）、渠道过滤补到 registry 兜底路径（`3ebbd8f`）。0.7.1 在 DSH 0.4.0-rc.2 上做过部分验收，见 `COMPAT.md`。
+- 未发版（基于 0.7.1，真机验收通过后升 0.7.2）：① 更新面板 HMR 僵尸实例修复（alive 标记 + 各处早返，见「更新检查（模块 3）」）；② 点全局搜索结果定位到命中处（`seq`/`field` 透传 + `loadThrough` + `turnOutline` + `beforematch` + `dshuiw-hit` 高亮，见「点搜索结果定位到命中处」）。
 
 ## 待办
 
 **未完成（待决定 / 待做）**
 
-- [ ] **调研官方如何做到「全量搜索 + 精准定位」**（待调研，2026-12-30 改写）—— 之前「完整会话」搜索档搁置（2026-12-28），卡在**滚动定位**上：宿主能查全部命中，但客户端加载到命中位置并滚过去这一步反复做不到稳定。DSH 0.4.0+ 有官方 `ctx.sessionSearch`（FTS5 索引）且 `searchSession` 的每条命中带 `seq`，官方也有 `loadThrough(seq)`，理论上能闭环，但**没验证过 seq 语义是否同一套**。
-  - **要查的问题**：
-    1. 官方侧边栏「搜索会话」点击结果时，是怎么从「命中的 seq」跳到会话里那一处的？它调了什么 API（`loadThrough`？还是别的）？
-    2. `searchSession` 返回的 `seq` 与 `loadThrough(seq)` 接受的 `seq` 是不是同一套语义（会话日志序号 vs 别的编号）？
-    3. 加载过程中怎么处理「加载到一半用户又操作」的取消与竞态？
-    4. 超长会话（几十万事件）下的性能策略是什么？分批？还是全部预加载？
-  - **查法**：读 `@deepseek-ai/dsh-client-ui-workspace`（侧边栏搜索结果点击逻辑）、`dsh-api-session-controller`（`loadThrough` 实现）、`dsh-client-ui-chat`（渲染与滚动定位）。asar 内读文件：`$env:ELECTRON_RUN_AS_NODE='1'` + `& 'E:\tools\DeepSeek Harness\DeepSeek Harness.exe' <脚本>`。
-  - **产出**：官方方案的完整时序图 + 我们能复用哪些 + 不能复用的要自己补哪些。
+（暂无）
 
 **已结束 / 不做（2026-12-30 更新）**
 
+- 调研官方「全量搜索 + 精准定位」：已完成（2027-01-02）—— 官方侧边栏点搜索结果同样只 `openSession`、不定位；`match.seq` 与会话日志的 `seek`/`turnOutline.seq` 同一套（可直接 `loadThrough(seq)`）；官方轮次导航只 `scrollToTurn` 到轮次顶部，不充分且会和我们的 `scrollTop` 打架，不用。落地方式见「点搜索结果定位到命中处」小节。
 - 「冷静期未成熟条目」自助提示：已完成（`cc0f83c`）—— 报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` 时，在 pnpm 原文后面补一句中文：哪个包卡住、发布于何时、何时满 24h、这期间整个 profile 都不能操作（跟要更新的包无关）。纯展示，无预检、无写配置。
 - 官方插件预发布版本检测与更新：已完成（`f823700` + `4722d20` + `ee346b4`）—— 面板现在显示 20 行（11 第三方 + 6 官方连接器 + 3 本地链接），按包名字典序；DSH 自带组件与官方按需包已按 `availability` + 官方隐藏名单排除。
 - pnpm `minimumReleaseAge` 门禁：选版本策略经三次迭代后于 2026-12-30 定稿 —— ① `30f5e53` 跳过未成熟版本（漏报能装的更新）→ ② `9ca06fe` 只看版本号（看到最新版却装不上）→ ③ 双候选（默认装成熟版 + 未成熟版给「仍要更新」入口）+ 渠道基准筛。机制与「官方也无法绕过」已记入「更新检查（模块 3）」小节（`21c2675`）。lockfile 里已有未成熟条目时只能等它满 24h，或手动加 `minimumReleaseAgeExclude`（**裸包名比精确版本更持久**：精确版本每次升级都会失效，裸包名对所有版本生效）。
