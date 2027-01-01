@@ -114,7 +114,7 @@ dsh plugin --profile web add @nimoxie/dsh-ui-tweaks
 
 ## 要求与生效
 
-- `package.json` 的 `dsh.engines.dsh` 允许 `>=0.2.0-rc.1 <0.4.0`（只是允许安装的门禁，不等于逐版验证）。**0.7.0 在 `0.3.0-rc.5` 上做过验收**（0.6.0 的验收也保留在记录里），范围见 `COMPAT.md`；其它版本未逐一复验。
+- `package.json` 的 `dsh.engines.dsh` 允许 `>=0.2.0-rc.1 <0.5.0`（只是允许安装的门禁，不等于逐版验证）。**0.3.0-rc.5 做过完整验收（0.7.0）、0.4.0-rc.1 与 0.4.0-rc.2 做过部分**（0.6.0 的验收也保留在记录里），范围见 `COMPAT.md`；其它版本未逐一复验。
 - **改完前端要不要重启，看改动落在哪一半**：
   - `lib/client.js`（浏览器半区）：DSH 每 500ms 轮询客户端 bundle 的 mtime/ctime/size，变了就重新加载该包并重新 `apply()` —— **不需要重启、也不需要刷新页面**，实测约 4 秒（轮询 500ms + 写入稳定窗口 2s + 重新加载）。
   - `lib/index.js`、`lib/search.js`（host 半区）：HMR 的模块监听默认是 `root: []`（只监听 profile 配置），**必须完全退出客户端再开**。

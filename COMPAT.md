@@ -9,6 +9,27 @@
 | 0.3.0-rc.5 | 0.6.0 | 2026-12-25 | 见下 | 见下 |
 | 0.3.0-rc.5 | 0.7.0 | 2026-12-25 | 见下 | 见下 |
 | 0.4.0-rc.1 | 0.7.0 | 2026-12-30 | 搜索索引路径 | **未完整验收**：只验了 `ctx.sessionSearch` 可用性与索引查询；插件整体在 0.4.0-rc.1 上未做全量冒烟 |
+| 0.4.0-rc.2 | 0.7.1 | 2027-01-01 | 部分：搜索索引路径 + 渠道路由 + 门禁预检 + 豁免归并器 | 见下 |
+
+## 0.4.0-rc.2 × 0.7.1 · 2027-01-01
+
+环境：Windows / DSH `0.4.0-rc.2`（stable 渠道）/ desktop profile `link:` 自仓库。
+
+**已验证**（真机：运行中的 host 进程 pid 18024，通过 host 自带 inspector 127.0.0.1:9230 直接调用其 webServer 上已注册的插件路由 handler，不是模拟）：
+
+- `POST /api/ui-tweaks/search {"query":"滚动条"}` → 200，`ok:true`，`indexed:true`，items=5，耗时 227ms；client-log 新增一条 `search-path`：`{"path":"index","ms":227,"ok":true,"items":5}`。
+- 字段范围对比（直接调官方 `sessionSearch.stream`）：3 字段（title/prompt/response）= 7 个会话；5 字段（+thinking+tool-call）= 11 个；不传 fields（官方默认）= 11 个。本插件走 5 字段，与官方默认一致。插件返回 5 条是因为排除了 15 个归档会话（11 条命中里有 6 条属于归档会话）。
+- `GET /api/ui-tweaks/dsh-channel` → 200，`{"ok":true,"channel":"stable","channelVersion":"0.4.0-rc.2","running":"0.4.0-rc.2","source":"app-update.yml+dist-tags"}`。
+- `POST /api/ui-tweaks/check-policy` → 200，`ok:true, blocked:false, blockers:[], exempted:9, checked:7, unknown:0`，耗时约 5.3s；client-log 新增 `check-policy` 诊断条。
+- `POST /api/ui-tweaks/normalize-excludes` → 200，`ok:true, changed:false, kept:19 条, removed:[]`（真实 profile 副本跑也是 changed:false / removed:[]）。
+- 真实 profile 的 dry-run（`pnpm install --lockfile-only --dry-run`，pnpm 12.9.1）→ `✓ Lockfile passes supply-chain policies (133 entries)`。
+- 归并器回归测试 16 项全过（事故场景、合并写法 `'pkg@v1 || v2'`、预发布方向、裸名、锁文件缺失/停旧版、重复组 locked+newer、全旧组保守保留、真实 profile 副本）。
+
+**未验证**：
+
+- 桌面 Electron 窗口里真按 `Ctrl+Shift+F` 打开面板、在 UI 里搜一次（本轮验证是直接调 host 路由 handler + 日志能对上，没走按键→面板→UI 渲染）。
+- stable 渠道过滤在**真实待更新列表 UI**里的表现（选版函数 `pickVersionForChannel` / `meetsChannel` 用真实 registry 数据单测过：alpha 版本被筛、全筛空退回全候选，但没在面板上真实看到「已按 stable 渠道限制选版」那行文案；本轮扫了已装 13 个第三方包的 registry 版本，当前没有哪个已装包存在「要求高于 0.4.0-rc.2 的版本」可筛）。
+- 归并器修完后的新一轮安装/卸载（新 BUILD 需重启后才生效；本轮只验证了归并器函数与路由）。
 
 ## 0.4.0-rc.1 × 0.7.0 · 2026-12-30
 

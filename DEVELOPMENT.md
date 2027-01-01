@@ -65,8 +65,9 @@
 
 - pnpm 的 `minimumReleaseAge` 有两条独立路径：**门禁**（校验磁盘上已有 lockfile，任一未成熟条目 → 整个 profile 的 install/remove 全部失败，写精确版本也救不了）与**解析**（显式 `name@版本` 会写入 `minimumReleaseAgeExclude` 并照常安装，只绕开解析）。排查必须用客户端自带的 pnpm 复现。
 - **「能看到更新」和「能装上更新」走两条不同的路**：`listVersions` 跑的是 `pnpm view <包> versions --json`，只读 registry、不读 lockfile → 永远不被门禁拦；`installBundle`/`removeBundle` 跑 `pnpm install`/`remove`，先校验整个 lockfile → 被门禁拦。所以面板和官方页面都能显示新版，点下去都会失败。实测（2026-12-28）：`pnpm view dsh-cost-meter versions` exit 0；`pnpm install --lockfile-only --dry-run` 报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` exit 1。
-- **门禁期间任何更新都做不了，且不是我们或官方页面的问题**：整个 DSH 里没有任何代码写 `minimumReleaseAgeExclude`，官方没有自助豁免机制。卸载失败时我们只把 pnpm 的**原文**给用户（`policyGateLines()` 摘出 violation 行与包名行），不自己转述、不算到期时刻 —— 报错文本可能是几分钟前产生的，反推窗口不准。
-- 豁免表同包多条时只有**靠前那条生效**（非并集），陈旧条会静默遮蔽新条 → host 的 `normalizeReleaseAgeExcludes()` 收敛成每包一条（结果恒为原条目子集），写前备份、原子替换、写后重读、幂等。
+- **门禁期间任何更新都做不了，且不是我们或官方页面的问题**：pnpm 自己会把显式版本写进 `minimumReleaseAgeExclude`（日志里见过 `Added 1 entry to minimumReleaseAgeExclude in pnpm-workspace.yaml: dsh-context@0.103.0`），但没有自助豁免机制；我们的归并器也**只删条目、不新增**。卸载失败时我们只把 pnpm 的**原文**给用户（`policyGateLines()` 摘出 violation 行与包名行），不自己转述、不算到期时刻 —— 报错文本可能是几分钟前产生的，反推窗口不准。
+- 豁免表**同包多条 = 并集**（pnpm 11.9.0+，DSH 自带 pnpm 11.28.5；「靠前者生效」是旧 pnpm 的行为，已不是现行约束）。host 的 `normalizeReleaseAgeExcludes()`（2027-01-01 重写）只剪「**严格旧于** lockfile 锁定版本」的陈旧条目：`workspace 条目==locked`、`>locked`、lockfile 里没有该包、裸名（全版本豁免）一律保留；合并写法 `pkg@v1 || v2` 逐段判定，任一段 `==locked` 或 `>locked` 就保留。同包多条（≥2）保留所有覆盖 locked 或比 locked 新的，只剪严格旧于 locked 的；锁文件里没有该包或整组都严格旧时整组保留（无依据剪）。写前备份（留最近 3 份）、原子替换、写后重读校验、幂等，无变化不写盘；剪除时写一条 `normalize-excludes` 诊断到 `profile/ui-tweaks/client-log.jsonl`（removed / kept / path）。
+- **为什么保守**：pnpm 先写 workspace 白名单、后写 lockfile，中间窗口里 lockfile 还是旧版或没有该包；按「版本不等就剪」会把 pnpm 刚写的豁免当陈旧删掉，之后 pnpm 再装任何插件都报 `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`，整个 profile 锁死（2026-12-31 两次 + 2027-01-01 两次同类事故）。
 - **双候选选版本（2026-12-30 定稿）**：选「已过冷静期的最高版本」作默认安装目标，同时把真正的最新版一并带回。若还有更新的版本在冷静期，面板说明行给一个「仍要更新」入口（`forceupd`，点击装未成熟版）。**不用「只看版本号」的纯官方策略，也不用「跳过未成熟版本」的旧策略** —— 前者会让用户看到最新版却装不上（pnpm 门禁锁整个 profile），后者会漏报能装的更新（`@linxin666/dsh-session-archive` 0.4.43 发布 9h 被我们过滤，面板报「已是最新」，而官方页能装）。
   - 核心函数 `pickMatureCandidates(list)` 返回 `{version, publishedAt, prerelease, newestVersion, newestPublishedAt, hasMatureAlternative, noMature}`；`hasImmatureNewer(row)` 判定「还有未成熟的新版」（**不依赖行状态**，因为已装版本正好等于成熟版时 `newerState` 会判 `current`）。
   - **按 DSH 更新渠道选版**（2026-12-30）：host 新增 `GET /api/ui-tweaks/dsh-channel`，从 `resources/app-update.yml` 读 `channel`（`stable` / `alpha` / `rc`），渠道基准版本取 npm `@deepseek-ai/dsh` 的 `dist-tags`（`stable→latest`、`alpha→alpha`、`rc→next`），本机版本比 dist-tags 还新时用本机更准。客户端 `meetsChannel()` / `meetsChannelAll()` 用渠道基准判兼容，`filterCandidatesByChannel()` 拿 registry 完整文档逐版本筛掉「要求 > 渠道基准」的（**全被筛掉时不筛**，退回原候选）。说明行提示「已按 stable 渠道限制选版（DSH ≤ 0.4.0-rc.2）；更高版本要求更新的 DSH」。
@@ -88,7 +89,7 @@
 - **pnpm 的 `minimumReleaseAge` 门禁会阻塞整个 profile（2026-12-29 实测）**：pnpm 在执行 install/remove 前会校验**整个 `pnpm-lock.yaml`**（本机 141 条包条目），只要有一条的发布时间 < 24 小时，**整个操作失败**（`ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`，报错里写的是那条未成熟条目，不是你要装的那个包）。两条路径要分清：
   - **解析**：显式 `name@版本` 会自动写进 `minimumReleaseAgeExclude` 并照常安装 —— 这是官方 `checkRegistryUpdate` 返回 `saveExact: true` 的原因；
   - **门禁**：校验磁盘上已有 lockfile，任一未成熟条目 → 全部失败，**写精确版本也救不了**。
-  读 `installBundle(spec, options)` 源码确认：官方**没有任何绕过手段**，官方插件页遇到同样情况会报一样的错。
+  - 读 `installBundle(spec, options)` 源码确认：官方**没有自助绕过手段**（显式精确版本走 pnpm 自动写豁免的解析路径），官方插件页遇到同样情况会报一样的错。
   - 事故记录：更新 `dsh-cost-meter` 失败，真凶是 `dsh-context@0.101.3`（发布于 07:54Z，仅比报错早 11 分钟，但已被写进 lockfile 与 node_modules）。等它满 24h（次日 07:54Z）后自动解除，期间所有插件的 install/remove 都会失败。
   - **选版本用双候选 + 渠道基准**（2026-12-30 定稿）：默认装「已过冷静期的最高版本」，同时把真正的最新版一并带回；若有更新的版本在冷静期，面板说明行给「仍要更新」入口。**两条极端都不对**：纯官方「只看版本号」会让用户看到最新版却装不上（pnpm 门禁锁整个 profile）；「跳过未成熟版本」（`30f5e53`）会漏报能装的更新（`@linxin666/dsh-session-archive` 0.4.43 发布 9h 被过滤，面板报「已是最新」而官方页能装）。另按渠道基准筛（`0.4.1-alpha.1` 这种 alpha 版不推给 stable 用户）。整个 profile 会不会被门禁卡住，由 host 的 `/api/ui-tweaks/check-policy` 事前预检回答（不跑 pnpm，纯读 lockfile + 查 registry 发布时间）。
   - 手动解法：往 profile 的 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 加 `包名@版本`（改前先备份）。
@@ -292,6 +293,7 @@ DSH 的 CSS 全经 `<style>` 注入：递归 `deleteRule` 掉 `prefers-reduced-m
   - CSSOM 反推要认对样式表：只有 `style[data-path$="PluginManagerPage.module.css"]` 里的 `_addButton` 才是插件页那枚 32px 的尺寸类；`settings-models` 里也有 `jrmgQW_addButton`（36px、白字、带边框），全局乱抓会选中它（真机踩过）。`ensureListCss` 每次都重写 `<style>` 内容（HMR 后旧节点还在，早退会让新规则整段不生效）。
   - 只用 `#id` 覆盖危险色（`--dsw-alias-label-danger`）与焦点环；尺寸 / 圆角 / 描边全交给官方类名。
 - 0.7.0（再追加，修消失）：**右侧栏打开时滚动条不再消失** —— 官方右侧调宽条在侧栏打开时被压成宽度 0（`left` 还挪到侧栏边界 830），旧 `place()` 因 `hb.width <= 0` 直接 `setHostVisible(false)`。改为按**对话列右缘**算位置：优先 `[data-conversation-content] [data-chat-flow]` 的 `right`，退回 `--dsh-chat-content-width` 公式，再退回调宽条/滚动区右缘；外扩 `COLUMN_INSET = 27`（实测 1112-1085）。真机：侧栏关闭 1098..1112（与旧位置一致），打开 665..679（列右缘 652+13），拖动仍生效（scrollTop 0→1977）。
+- 0.7.1：修 0.7.0 发布后连续踩到的「归并器误删 `minimumReleaseAgeExclude` 条目 → 整个 profile 门禁锁死」一类事故共五处（`d419cff` 竞态误删、`16bcdba` 预发布方向判反 + 重复折叠缺守卫、`1db4250` 不懂 pnpm 合并写法 `pkg@v1 || v2`、`fb89fb6` 重复组只留 newer 把 locked 条目删掉、`de21b8e` 裸名被当「不覆盖 locked」剪掉 + 全旧组 removed 误报）。现行规则见「更新检查（模块 3）」。同时：搜索字段对齐官方 5 个字段（`31d2a34`，之前只搜 3 个）、选版规则统一成 `pickVersionForChannel`（`1b0d602`）、渠道过滤补到 registry 兜底路径（`3ebbd8f`）。0.7.1 在 DSH 0.4.0-rc.2 上做过部分验收，见 `COMPAT.md`。
 
 ## 待办
 
