@@ -94,6 +94,7 @@
   - **选版本用双候选 + 渠道基准**（2026-12-30 定稿）：默认装「已过冷静期的最高版本」，同时把真正的最新版一并带回；若有更新的版本在冷静期，面板说明行给「仍要更新」入口。**两条极端都不对**：纯官方「只看版本号」会让用户看到最新版却装不上（pnpm 门禁锁整个 profile）；「跳过未成熟版本」（`30f5e53`）会漏报能装的更新（`@linxin666/dsh-session-archive` 0.4.43 发布 9h 被过滤，面板报「已是最新」而官方页能装）。另按渠道基准筛（`0.4.1-alpha.1` 这种 alpha 版不推给 stable 用户）。整个 profile 会不会被门禁卡住，由 host 的 `/api/ui-tweaks/check-policy` 事前预检回答（不跑 pnpm，纯读 lockfile + 查 registry 发布时间）。
   - 手动解法：往 profile 的 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 加 `包名@版本`（改前先备份）。
 - **HMR 重载 / 卸载后旧实例立即作废（2027-01-02）**：更新面板的状态（rows / busyName / queue / updated* / enable*）全在 `installPluginUpdates` 闭包里，而本插件 `lib/client.js` 被 HMR 500ms 轮询热载 → 编辑 client.js 若正好有插件在更新，旧实例的安装 Promise 永不返回（remote 随旧 ctx 失效），watchdog 与迟到回调还会按同一 DOM id 把旧状态画进新实例的面板（真机：`dsh-cost-meter` 更新中撞上 HMR，面板永远「正在更新」、点「启用已更新的插件」无反应、点重新检查又被旧实例盖回去）。现在每个实例带 `alive` 标记：新实例开头调旧实例的 `window.__DSHUIW_UPDATES_CLEANUP__`（首行 `alive = false` 再摘三处 DOM）；`onDispose` 同样置 false 并停 `busyWatchdog`；`emit` / `paint` / `panelWrap` / `checkNow` / `enqueue` / `pump` / `releaseBusy` / `startOne` / `finishOne` / `enableUpdated` / `mount` 与 watchdog 回调开头 `if (!alive)` 早返（`panelWrap` 返 null，`paint` 判空）。`bindPmEvents` 里 `root.$on(...)` 的返回值若是函数则收集、`onDispose` 里调用。取舍：已发出的那次安装仍在宿主侧跑完（磁盘结果是对的），但旧实例不再驱动队列，剩下没装的项重新检查后仍显示「有新版本」，再点一次即可。
+- 提示栏「重启 dsh」按钮（2027-01-02）：本次会话有 application=restart-required 的更新时，更新结果提示栏在「启用已更新的」旁给一枚 `fbtn fgo rstart` 按钮，点击走已有的 `onRestartClick(anchor)`（重启确认弹窗照旧列出在跑会话并在确认后重启）；rstWrap 的点外部 pointerdown 对 `rstart` 例外，免得再点一次变成「先关后开」。
 
 ### 动画修复（模块 4）
 
